@@ -30,6 +30,10 @@ def test_env_smoke():
     check_env(env, skip_render_check=True)
     obs, _ = env.reset(seed=0, options={"phase0": 0.0})
     assert obs.shape == (25,)
+    # standing at the start of the cycle must not count as a fall
+    assert env.torso_height > 0.8 * env.h0
+    _, _, term, _, _ = env.step(np.zeros(6, dtype=np.float32))
+    assert not term, "episode ended after one step"
     total = 0.0
     for _ in range(50):  # zero residual = pure reference tracking by the PD servos
         obs, r, term, trunc, info = env.step(np.zeros(6, dtype=np.float32))

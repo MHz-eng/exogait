@@ -5,7 +5,7 @@ Action: 6 residuals in [-1, 1]. Each joint target = reference angle at the
 current gait phase + residual * ACTION_SCALE, sent to the PD servos. Starting
 from the reference makes learning much faster than raw torques.
 
-Observation (25): torso height offset, torso pitch, 6 joint angles,
+Observation (25): torso height offset from standing (rootz), torso pitch, 6 joint angles,
 3 root velocities, 6 joint velocities, sin/cos of gait phase, 6 reference
 joint targets.
 
@@ -71,6 +71,12 @@ class BipedImitationEnv(gym.Env):
     def phase(self) -> float:
         return (self.phase0 + self.data.time / self.ref.stride_time) % 1.0
 
+    @property
+    def torso_height(self) -> float:
+        """Hip height above the floor. rootz (qpos[1]) is a slide joint, so it is an
+        offset from the torso's starting height h0, not an absolute height."""
+        return float(self.h0 + self.data.qpos[1])
+
     # --- gym API ------------------------------------------------------------
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
@@ -118,7 +124,7 @@ class BipedImitationEnv(gym.Env):
         q, dq = self.data.qpos, self.data.qvel
         ph = 2 * np.pi * self.phase
         return np.concatenate([
-            [q[1] - self.h0, q[2]], q[N_ROOT:], dq[:N_ROOT], dq[N_ROOT:],
+            [q[1], q[2]], q[N_ROOT:], dq[:N_ROOT], dq[N_ROOT:],
             [np.sin(ph), np.cos(ph)], self.ref.at_phase(self.phase),
         ]).astype(np.float32)
 
@@ -136,7 +142,7 @@ class BipedImitationEnv(gym.Env):
                           "joint_err_rad": q - q_ref}
 
     def _fallen(self) -> bool:
-        if self.data.qpos[1] < 0.6 * self.h0 or abs(self.data.qpos[2]) > 0.8:
+        if self.torso_height < 0.6 * self.h0 or abs(self.data.qpos[2]) > 0.8:
             return True
         for c in self.data.contact[: self.data.ncon]:
             if {c.geom1, c.geom2} == {self._floor, self._torso_geom}:
