@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "exogait"
+version = "0.1.0"
+description = "CPG + PID + ZMP control of a lower-limb exoskeleton for post-stroke gait (Python port of the MECH3890 MATLAB code)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "pandas>=2.0",
+    "matplotlib>=3.8",
+    "h5py>=3.9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["dataset: needs the Figshare .mat file (set EXOGAIT_DATA or put it in data/)"]
