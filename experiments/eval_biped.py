@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from pathlib import Path
 
 import numpy as np
@@ -45,6 +46,8 @@ def main():
             steps += 1
             if a.video and ep == 0:
                 frames.append(env.render())
+            elif not a.video:
+                time.sleep(env.dt)  # play the viewer in real time
         fell = steps < env.max_steps
         e = np.degrees(np.sqrt(np.mean(np.square(errs), axis=0))) if errs else np.full(6, np.nan)
         dist = info["x"] - x0  # info comes from the last step, before the auto-reset
