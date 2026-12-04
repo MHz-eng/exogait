@@ -162,8 +162,8 @@ class BipedImitationEnv(gym.Env):
             return self._renderer.render()
         if self.render_mode == "human":
             if self._viewer is None:
-                import mujoco.viewer
-                self._viewer = mujoco.viewer.launch_passive(self.model, self.data)
+                from mujoco import viewer as mj_viewer
+                self._viewer = mj_viewer.launch_passive(self.model, self.data)
             self._viewer.sync()
 
     def close(self):
