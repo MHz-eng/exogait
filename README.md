@@ -29,6 +29,28 @@ pytest                          # unit tests; dataset tests run if the .mat is p
 python experiments/baseline.py  # writes results/baseline.csv for all 50 subjects
 ```
 
+## MuJoCo biped (imitation learning)
+
+A 7-link planar biped (torso, plus thigh, shank and foot per leg) is generated for each patient from their height, mass and leg length. A PPO policy then learns to walk by imitating that patient's recorded gait. Both legs come from the same strides, so their timing is real; the hip angle is corrected for pelvic tilt. The reference gaits for all 50 subjects ship as small JSON files in `data/references/`, so **the 2.9 GB dataset is not needed to train**.
+
+### Run it in VS Code
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate     macOS/Linux: source .venv/bin/activate
+pip install -e ".[dev,sim]"
+pytest                                                    # includes an env smoke test
+python experiments/view_reference.py --subject 2          # 1. check the model and recorded gait look right
+python experiments/train_biped.py --subject 2             # 2. train (Ctrl+C saves; --resume runs/... continues)
+tensorboard --logdir runs                                 #    watch ep_rew_mean / ep_len_mean rise
+python experiments/eval_biped.py runs/s02_patient_seed0   # 3. watch it walk and get tracking RMSE per joint
+```
+
+Choices worth knowing:
+- `--subject N` picks the patient (1-50). sID 2 (FAC 4, 0.87 m/s) is the easiest start. FAC 2 patients walk slowly and unsteadily, so they are harder.
+- `--mirror` trains on the symmetric target the exoskeleton aims for: both legs follow the non-paretic leg, half a cycle apart. Comparing a `patient` policy with a `mirror` policy for the same body is the bridge back to the exoskeleton controller.
+- The policy outputs residuals on top of the reference joint angles, sent to PD servos. The reward is DeepMimic-style (pose, velocity, speed, upright). The details are in `src/exogait/sim/env.py`.
+
 ## Layout
 
 ```
@@ -36,9 +58,11 @@ src/exogait/
   data.py             HDF5 loader, Subject, MATLAB-compatible preprocessing
   anthropometrics.py  segment lengths/masses (Winter 2009 fractions)
   gait.py             step asymmetry, kinematic gap, gap reduction
+  sim/                MuJoCo biped (biped.py), reference gait (reference.py), Gymnasium env (env.py)
   control/            CPG, PID, ZMP (milestones 2-3)
   terrain/            terrain profiles (milestone 3)
-experiments/baseline.py
+data/references/      reference gait JSON per subject (exported by experiments/export_references.py)
+experiments/          baseline.py, view_reference.py, train_biped.py, eval_biped.py
 tests/
 ```
 

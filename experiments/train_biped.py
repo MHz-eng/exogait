@@ -1,0 +1,63 @@
+"""Train the patient-scaled biped to walk like the patient, with PPO.
+
+    python experiments/train_biped.py --subject 2 --timesteps 3000000
+    python experiments/train_biped.py --subject 2 --mirror      # learn the symmetric target gait
+    tensorboard --logdir runs                                    # watch progress
+
+Rough guide on a laptop CPU with 8 envs: about 1-2 M steps per hour. Expect stable
+walking after roughly 2-5 M steps for a mild patient (sID 2, FAC 4). Slow, severe
+patients (FAC 2) are harder because the reference is slow and unsteady.
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from stable_baselines3 import PPO
+from stable_baselines3.common.callbacks import CheckpointCallback
+from stable_baselines3.common.env_util import make_vec_env
+from stable_baselines3.common.vec_env import SubprocVecEnv, VecNormalize
+
+from exogait.sim.env import BipedImitationEnv
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--subject", type=int, default=2)
+    ap.add_argument("--mirror", action="store_true")
+    ap.add_argument("--timesteps", type=int, default=3_000_000)
+    ap.add_argument("--n-envs", type=int, default=8)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--resume", type=Path, help="run dir to continue from")
+    a = ap.parse_args()
+
+    tag = f"s{a.subject:02d}_{'mirror' if a.mirror else 'patient'}_seed{a.seed}"
+    out = a.resume or Path("runs") / tag
+    out.mkdir(parents=True, exist_ok=True)
+
+    env = make_vec_env(BipedImitationEnv, n_envs=a.n_envs, seed=a.seed,
+                       env_kwargs=dict(subject=a.subject, mirror=a.mirror),
+                       vec_env_cls=SubprocVecEnv)
+    if a.resume:
+        env = VecNormalize.load(str(out / "vecnormalize.pkl"), env)
+        model = PPO.load(out / "model.zip", env=env)
+    else:
+        env = VecNormalize(env, norm_obs=True, norm_reward=True, clip_obs=10.0)
+        model = PPO("MlpPolicy", env, seed=a.seed, verbose=1, tensorboard_log="runs",
+                    n_steps=2048, batch_size=512, n_epochs=10, gamma=0.99, gae_lambda=0.95,
+                    learning_rate=3e-4, clip_range=0.2, ent_coef=0.0,
+                    policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256]), log_std_init=-1.0))
+
+    ckpt = CheckpointCallback(save_freq=max(250_000 // a.n_envs, 1), save_path=str(out / "checkpoints"),
+                              save_vecnormalize=True)
+    try:
+        model.learn(total_timesteps=a.timesteps, callback=ckpt, tb_log_name=tag,
+                    reset_num_timesteps=not a.resume)
+    finally:  # save even on Ctrl+C
+        model.save(out / "model.zip")
+        env.save(str(out / "vecnormalize.pkl"))
+        print(f"saved to {out}")
+
+
+if __name__ == "__main__":
+    main()
