@@ -4,6 +4,7 @@
     python experiments/view_reference.py --subject 2            # opens the MuJoCo viewer
     python experiments/view_reference.py --subject 2 --mirror   # symmetric 'healthy mirror' target
     python experiments/view_reference.py --subject 2 --video ref_s2.mp4
+    python experiments/view_reference.py --subject 2 --model human --exo   # human body wearing the exo
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import mujoco
 import numpy as np
 
 from exogait.sim.biped import biped_xml
+from exogait.sim.human import human_exo_xml
 from exogait.sim.reference import get_reference
 
 
@@ -32,11 +34,14 @@ def main():
     ap.add_argument("--subject", type=int, default=2)
     ap.add_argument("--mirror", action="store_true")
     ap.add_argument("--strides", type=int, default=4)
+    ap.add_argument("--model", choices=["stick", "human"], default="stick")
+    ap.add_argument("--exo", action="store_true", help="human model only: show the exoskeleton")
     ap.add_argument("--video", help="save an mp4 instead of opening the viewer (needs imageio[ffmpeg])")
     a = ap.parse_args()
 
     ref = get_reference(a.subject, mirror=a.mirror)
-    model = mujoco.MjModel.from_xml_string(biped_xml(ref.body))
+    xml = human_exo_xml(ref.body, exo=a.exo) if a.model == "human" else biped_xml(ref.body)
+    model = mujoco.MjModel.from_xml_string(xml)
     data = mujoco.MjData(model)
     sites = [model.site(f"{s}_{p}").id for s in ("P", "N") for p in ("heel", "toe")]
     print(f"sID {a.subject}: FAC {ref.chars.get('FAC')}, stride {ref.stride_time:.2f} s, "

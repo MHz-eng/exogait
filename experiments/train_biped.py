@@ -2,6 +2,8 @@
 
     python experiments/train_biped.py --subject 2 --timesteps 3000000
     python experiments/train_biped.py --subject 2 --mirror      # learn the symmetric target gait
+    python experiments/train_biped.py --subject 2 --mirror --model human --weak 0.4 --exo pid
+                                     # weak paretic leg, wearing the PID exoskeleton
     tensorboard --logdir runs                                    # watch progress
 
 Rough guide on a laptop CPU with 8 envs: about 1-2 M steps per hour. Expect stable
@@ -11,6 +13,7 @@ patients (FAC 2) are harder because the reference is slow and unsteady.
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 from stable_baselines3 import PPO
@@ -28,16 +31,27 @@ def main():
     ap.add_argument("--timesteps", type=int, default=3_000_000)
     ap.add_argument("--n-envs", type=int, default=8)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--model", choices=["stick", "human"], default="stick")
+    ap.add_argument("--exo", choices=["none", "off", "pid"], default="none",
+                    help="none = no exo, off = worn but unpowered, pid = PID mirroring exo")
+    ap.add_argument("--weak", type=float, default=1.0,
+                    help="paretic-side strength, 1.0 = normal, 0.4 = 40%% (human model only)")
     ap.add_argument("--resume", type=Path, help="run dir to continue from")
     a = ap.parse_args()
 
-    tag = f"s{a.subject:02d}_{'mirror' if a.mirror else 'patient'}_seed{a.seed}"
+    env_kwargs = dict(subject=a.subject, mirror=a.mirror, model=a.model,
+                      exo=None if a.exo == "none" else a.exo, paretic_strength=a.weak)
+    tag = f"s{a.subject:02d}_{'mirror' if a.mirror else 'patient'}"
+    if a.model == "human":
+        tag += f"_human_w{a.weak:g}_exo-{a.exo}"
+    tag += f"_seed{a.seed}"
     out = a.resume or Path("runs") / tag
     out.mkdir(parents=True, exist_ok=True)
+    if not a.resume:
+        (out / "config.json").write_text(json.dumps(env_kwargs, indent=2))
 
     env = make_vec_env(BipedImitationEnv, n_envs=a.n_envs, seed=a.seed,
-                       env_kwargs=dict(subject=a.subject, mirror=a.mirror),
-                       vec_env_cls=SubprocVecEnv)
+                       env_kwargs=env_kwargs, vec_env_cls=SubprocVecEnv)
     if a.resume:
         env = VecNormalize.load(str(out / "vecnormalize.pkl"), env)
         model = PPO.load(out / "model.zip", env=env)

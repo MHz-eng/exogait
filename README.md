@@ -51,6 +51,30 @@ Choices worth knowing:
 - `--mirror` trains on the symmetric target the exoskeleton aims for: both legs follow the non-paretic leg, half a cycle apart. Comparing a `patient` policy with a `mirror` policy for the same body is the bridge back to the exoskeleton controller.
 - The policy outputs residuals on top of the reference joint angles, sent to PD servos. The reward is DeepMimic-style (pose, velocity, speed, upright). The details are in `src/exogait/sim/env.py`.
 
+## Human body with an exoskeleton
+
+`--model human` swaps the stick figure for a human-shaped body (pelvis, chest, head, arms, shaped limbs, shoes). The skeleton underneath is the same, so training behaves the same. `--exo pid` straps a powered exoskeleton to the paretic leg: a pelvis belt, thigh and shank struts and cuffs, a foot plate, and motors at the hip, knee and ankle (about 5.4 kg).
+
+**How it works (the theory).**
+- *Bodies and joints.* MuJoCo simulates rigid bodies connected by joints. Gravity, inertia and foot-ground contact come from physics, not from a script.
+- *Two torque sources per paretic joint.* The person's own joint actuator and the exo motor act on the same joint in parallel. Total torque = human + exo, and both are logged, so you can see who does the work.
+- *Stroke weakness.* `--weak 0.4` caps the person's paretic-side torque at 40 %. The weak leg then physically cannot produce the target gait alone.
+- *The exo has its own brain.* It runs the dissertation's PID contralateral mirroring (`src/exogait/control/pid.py`). It compares each paretic joint with the healthy leg's angle half a cycle earlier and applies `assist x (Kp e + Ki int e + Kd de/dt)`, capped at 60/60/50 Nm.
+- *The person learns to walk with the device.* The RL policy is the person, not the exo. Training it with the exo on simulates human-exo co-adaptation.
+
+**The core experiment.** Same patient, same weakness, same target gait, with and without the exo:
+
+```
+python experiments\train_biped.py --subject 2 --mirror --model human --weak 0.4 --exo off
+python experiments\train_biped.py --subject 2 --mirror --model human --weak 0.4 --exo pid
+python experiments\eval_biped.py runs\s02_mirror_human_w0.4_exo-off_seed0
+python experiments\eval_biped.py runs\s02_mirror_human_w0.4_exo-pid_seed0
+```
+
+Eval prints falls, measured step lengths and step asymmetry (from foot touchdowns), joint tracking error, and the exo's mean torque and positive work. `exo off` means the device is worn but unpowered, so both runs carry the same mass and only the assistance differs.
+
+The mirror target copies the non-paretic leg, which in many of these patients is itself compensating. A reference built from the able-bodied adults would be a more natural target later.
+
 ## Layout
 
 ```
@@ -58,8 +82,8 @@ src/exogait/
   data.py             HDF5 loader, Subject, MATLAB-compatible preprocessing
   anthropometrics.py  segment lengths/masses (Winter 2009 fractions)
   gait.py             step asymmetry, kinematic gap, gap reduction
-  sim/                MuJoCo biped (biped.py), reference gait (reference.py), Gymnasium env (env.py)
-  control/            CPG, PID, ZMP (milestones 2-3)
+  sim/                stick biped (biped.py), human + exo body (human.py), reference gait, Gymnasium env (env.py)
+  control/            exo controllers: PID mirroring (pid.py); CPG and ZMP to come
   terrain/            terrain profiles (milestone 3)
 data/references/      reference gait JSON per subject (exported by experiments/export_references.py)
 experiments/          baseline.py, view_reference.py, train_biped.py, eval_biped.py

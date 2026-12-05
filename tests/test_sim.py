@@ -41,3 +41,28 @@ def test_env_smoke():
         if term:
             break
     assert np.isfinite(total)
+
+
+def test_human_exo_xml_builds():
+    import xml.dom.minidom as minidom
+    from exogait.sim.human import human_exo_xml
+
+    body = get_reference(2).body
+    with_exo = minidom.parseString(human_exo_xml(body, exo=True, paretic_strength=0.4))
+    without = minidom.parseString(human_exo_xml(body, exo=False))
+    assert len(with_exo.getElementsByTagName("motor")) == 3
+    assert len(without.getElementsByTagName("motor")) == 0
+
+
+def test_human_exo_env_smoke():
+    pytest.importorskip("mujoco")
+    pytest.importorskip("gymnasium")
+    from exogait.sim.env import BipedImitationEnv
+
+    env = BipedImitationEnv(subject=2, mirror=True, model="human", exo="pid", paretic_strength=0.4)
+    assert env.model.nu == 9  # 6 human servos + 3 exo motors
+    env.reset(seed=0, options={"phase0": 0.0})
+    _, _, term, _, info = env.step(np.zeros(6, dtype=np.float32))
+    assert not term
+    assert info["exo_torque"].shape == (3,)
+    assert np.all(np.abs(info["exo_torque"]) <= np.array([60, 60, 50]) + 1e-6)
