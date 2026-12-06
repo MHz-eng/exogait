@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from exogait.sim.config import CONTROLLER_MODES, TERRAINS
+from exogait.sim.config import CONTROLLER_MODES, TERRAINS, SimConfig
 from exogait.sim.env import ExoGaitEnv
 from exogait.sim.episode_log import LoggingWrapper
 
@@ -42,6 +42,9 @@ def main():
     ap.add_argument("--live", action="store_true", help="watch in the MuJoCo viewer, in real time")
     ap.add_argument("--camera", choices=["side", "wide", "front3q"], default="wide",
                     help="wide = far side view following the body (front3q needs --model human)")
+    ap.add_argument("--seconds", type=float,
+                    help="clip length in seconds (default: 3 episodes of 20 s). If the body falls, "
+                         "it restarts and the clip keeps going until the time is up")
     ap.add_argument("--hd", action="store_true", help="1920x1080 video instead of 1280x720")
     ap.add_argument("--out", type=Path, help="log folder (default logs/<name>)")
     a = ap.parse_args()
@@ -63,7 +66,9 @@ def main():
     out = a.out or Path("logs") / name
     render_mode = "rgb_array" if a.video else ("human" if a.live else None)
     size = (1080, 1920) if a.hd else (720, 1280)
-    env = LoggingWrapper(ExoGaitEnv(**cfg, render_mode=render_mode, camera=a.camera, render_size=size),
+    sim_cfg = SimConfig(episode_seconds=a.seconds) if a.seconds else SimConfig()
+    env = LoggingWrapper(ExoGaitEnv(**cfg, render_mode=render_mode, camera=a.camera, render_size=size,
+                                    config=sim_cfg),
                          out, extra={"name": name})
     if a.run:
         venv = VecNormalize.load(str(a.run / "vecnormalize.pkl"), DummyVecEnv([lambda: env]))
@@ -71,7 +76,9 @@ def main():
         model = PPO.load(a.run / "model.zip")
 
     frames = []
-    for ep in range(a.episodes):
+    clip_steps = int(round(a.seconds / env.unwrapped.dt)) if a.seconds else None
+    steps_done, ep = 0, 0
+    while (ep < a.episodes) if clip_steps is None else (steps_done < clip_steps):
         if venv is not None:
             venv.seed(a.seed + ep)
             obs = venv.reset()
@@ -86,12 +93,19 @@ def main():
             else:
                 obs, _, term, trunc, _ = env.step(np.zeros(6, dtype=np.float32))
                 done = term or trunc
-            if a.video and ep == 0 and not done:
+            steps_done += 1
+            if clip_steps is not None and steps_done >= clip_steps:
+                done = True
+            if a.video and (ep == 0 or clip_steps is not None) and not done:
                 frames.append(env.unwrapped.render())
             elif a.live:
                 time.sleep(env.unwrapped.dt)   # the env syncs the viewer every step
+        ep += 1
         s = env.last_summary
-        print(f"episode {ep}: fell={s['fell']}  {s['distance_m']:.2f} m at {s['speed_mps']:.2f} m/s  "
+        if s is None:   # clip ended mid-episode: nothing summarised yet
+            break
+        env.last_summary = None
+        print(f"episode {ep - 1}: fell={s['fell']}  {s['distance_m']:.2f} m at {s['speed_mps']:.2f} m/s  "
               f"step asym {s['step_asym_pct']:.1f}%  GRF asym {s['grf_asym_pct']:.1f}%  "
               f"CoT {s['cot_total']:.2f}")
     print(f"logs written to {out}")
