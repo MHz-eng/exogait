@@ -114,6 +114,11 @@ def test_short_episode_counts_as_fall():
     assert _fake_episode(n=50).summary(max_steps=1000)["fell"]
 
 
+def test_too_few_steps_gives_nan_not_huge_numbers():
+    s = _fake_episode(n=40).summary(max_steps=1000)   # 0.8 s: under one valid step per leg
+    assert np.isnan(s["step_asym_pct"]) and np.isnan(s["grf_asym_pct"])
+
+
 def test_csv_files_written(tmp_path):
     rec = _fake_episode()
     rec.save(tmp_path, 0, extra={"name": "test"}, max_steps=200)

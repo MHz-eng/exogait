@@ -29,7 +29,12 @@ JOINT_KEYS = ("P_hip", "P_knee", "P_ankle", "N_hip", "N_knee", "N_ankle")
 EXO_KEYS = ("hip", "knee", "ankle")
 
 
+MIN_STEPS = 2   # valid steps per leg before step/GRF asymmetry is reported
+
+
 def symmetry_pct(a: float, b: float) -> float:
+    if not (np.isfinite(a) and np.isfinite(b)):
+        return float("nan")
     m = (a + b) / 2
     return float(abs(a - b) / m * 100) if m > 0 else float("nan")
 
@@ -84,20 +89,26 @@ class EpisodeRecorder:
         for k in JOINT_KEYS:
             err = df[f"q_{k}_deg"] - df[f"qref_{k}_deg"]
             out[f"rmse_{k}_deg"] = float(np.sqrt(np.mean(err ** 2)))
-        # Step lengths at heel strike (contact 0 -> 1), skipping the first one.
-        steps = {}
+        # Step lengths at heel strike (contact 0 -> 1). The first strike is skipped
+        # (it comes from the initial pose), and a step counts only if the striking
+        # heel lands ahead of the other one. Gait metrics need at least
+        # MIN_STEPS valid steps per leg; otherwise they are NaN (not enough walking).
+        steps, n_valid = {}, {}
         for leg, other in (("P", "N"), ("N", "P")):
             c = df[f"contact_{leg}"].to_numpy()
             strikes = np.where((c[1:] == 1) & (c[:-1] == 0))[0] + 1
-            lengths = (df[f"heel_x_{leg}"].to_numpy() - df[f"heel_x_{other}"].to_numpy())[strikes]
-            steps[leg] = float(np.mean(lengths[1:])) if len(lengths) > 1 else float("nan")
-            out[f"n_strikes_{leg}"] = int(len(strikes))
+            lengths = (df[f"heel_x_{leg}"].to_numpy() - df[f"heel_x_{other}"].to_numpy())[strikes][1:]
+            lengths = lengths[lengths > 0.02]
+            n_valid[leg] = len(lengths)
+            steps[leg] = float(np.mean(lengths)) if len(lengths) >= MIN_STEPS else float("nan")
+            out[f"n_steps_{leg}"] = int(len(lengths))
         out.update(step_P_m=steps["P"], step_N_m=steps["N"],
                    step_asym_pct=symmetry_pct(steps["P"], steps["N"]))
+        enough = min(n_valid.values()) >= MIN_STEPS
         bw = mass * G
         peak = {leg: float(df[f"grf_{leg}_z_N"].max()) for leg in ("P", "N")}
         out.update(grf_peak_P_bw=peak["P"] / bw, grf_peak_N_bw=peak["N"] / bw,
-                   grf_asym_pct=symmetry_pct(peak["P"], peak["N"]))
+                   grf_asym_pct=symmetry_pct(peak["P"], peak["N"]) if enough else float("nan"))
         wh, we = float(df.work_human_J.sum()), float(df.work_exo_J.sum())
         out.update(work_human_J=wh, work_exo_J=we)
         denom = mass * G * dist

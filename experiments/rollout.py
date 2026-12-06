@@ -105,9 +105,10 @@ def main():
         if s is None:   # clip ended mid-episode: nothing summarised yet
             break
         env.last_summary = None
-        print(f"episode {ep - 1}: fell={s['fell']}  {s['distance_m']:.2f} m at {s['speed_mps']:.2f} m/s  "
-              f"step asym {s['step_asym_pct']:.1f}%  GRF asym {s['grf_asym_pct']:.1f}%  "
-              f"CoT {s['cot_total']:.2f}")
+        pct = lambda v: "n/a" if not np.isfinite(v) else f"{v:.1f}%"
+        print(f"episode {ep - 1}: fell={s['fell']}  {s['duration_s']:.1f} s  {s['distance_m']:.2f} m at "
+              f"{s['speed_mps']:.2f} m/s  step asym {pct(s['step_asym_pct'])}  "
+              f"GRF asym {pct(s['grf_asym_pct'])}  CoT {s['cot_total']:.2f}")
     print(f"logs written to {out}")
     if a.video:
         import imageio
