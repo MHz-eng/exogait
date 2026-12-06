@@ -7,6 +7,7 @@ With --run, a trained policy drives the person.
     python experiments/rollout.py --subject 2                          # playback, 3 episodes
     python experiments/rollout.py --subject 2 --model human --exo pid --weak 0.4 --mirror --video exo.mp4
     python experiments/rollout.py --run runs/s02_patient_seed0 --video walk.mp4
+    python experiments/rollout.py --subject 2 --live                    # live viewer, wide tracking view
     python experiments/plot_episode.py logs/<name>/episode_0000.csv
 
 Logs go to logs/<name>/: episode_XXXX.csv (one row per 20 ms step) and summary.csv.
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from pathlib import Path
 
 import numpy as np
@@ -36,7 +38,11 @@ def main():
     ap.add_argument("--terrain", choices=TERRAINS, default="flat")
     ap.add_argument("--episodes", type=int, default=3)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--video", help="save the first episode as an mp4 (side camera)")
+    ap.add_argument("--video", help="save the first episode as an mp4")
+    ap.add_argument("--live", action="store_true", help="watch in the MuJoCo viewer, in real time")
+    ap.add_argument("--camera", choices=["side", "wide", "front3q"], default="wide",
+                    help="wide = far side view following the body (front3q needs --model human)")
+    ap.add_argument("--hd", action="store_true", help="1920x1080 video instead of 1280x720")
     ap.add_argument("--out", type=Path, help="log folder (default logs/<name>)")
     a = ap.parse_args()
 
@@ -55,9 +61,10 @@ def main():
         name = (f"s{a.subject:02d}_{'mirror' if a.mirror else 'patient'}_{a.model}_{a.controller}"
                 f"_w{a.weak:g}_exo-{a.exo}")
     out = a.out or Path("logs") / name
-    render_mode = "rgb_array" if a.video else None
-
-    env = LoggingWrapper(ExoGaitEnv(**cfg, render_mode=render_mode), out, extra={"name": name})
+    render_mode = "rgb_array" if a.video else ("human" if a.live else None)
+    size = (1080, 1920) if a.hd else (720, 1280)
+    env = LoggingWrapper(ExoGaitEnv(**cfg, render_mode=render_mode, camera=a.camera, render_size=size),
+                         out, extra={"name": name})
     if a.run:
         venv = VecNormalize.load(str(a.run / "vecnormalize.pkl"), DummyVecEnv([lambda: env]))
         venv.training, venv.norm_reward = False, False
@@ -81,6 +88,8 @@ def main():
                 done = term or trunc
             if a.video and ep == 0 and not done:
                 frames.append(env.unwrapped.render())
+            elif a.live:
+                time.sleep(env.unwrapped.dt)   # the env syncs the viewer every step
         s = env.last_summary
         print(f"episode {ep}: fell={s['fell']}  {s['distance_m']:.2f} m at {s['speed_mps']:.2f} m/s  "
               f"step asym {s['step_asym_pct']:.1f}%  GRF asym {s['grf_asym_pct']:.1f}%  "

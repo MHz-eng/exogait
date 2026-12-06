@@ -128,7 +128,7 @@ def human_exo_xml(body: BodyModel, exo: bool = True, paretic_strength: float = 1
       <geom contype="1" conaffinity="0" condim="3"/>
     </default>
   </default>
-  <visual><global offwidth="1280" offheight="720"/><headlight ambient=".35 .35 .35"/></visual>
+  <visual><global offwidth="1920" offheight="1080"/><headlight ambient=".35 .35 .35"/></visual>
   <asset>
     <texture name="grid" type="2d" builtin="checker" rgb1=".85 .85 .85" rgb2=".7 .7 .7" width="512" height="512"/>
     <material name="grid" texture="grid" texrepeat="40 40" texuniform="true"/>
@@ -139,6 +139,7 @@ def human_exo_xml(body: BodyModel, exo: bool = True, paretic_strength: float = 1
     <geom name="floor" type="plane" size="200 2 0.1" material="grid" contype="0" conaffinity="1" condim="3" friction="{FRICTION_STR}"/>
     <body name="torso" pos="0 0 {hip_h:.4f}">
       <camera name="side" mode="trackcom" pos="0 -3.2 0.1" xyaxes="1 0 0 0 0 1"/>
+      <camera name="wide" mode="trackcom" pos="0 -7.5 0.5" xyaxes="1 0 0 0 0 1" fovy="50"/>
       <camera name="front3q" mode="trackcom" pos="2.2 -2.2 0.4" xyaxes="0.707 0.707 0 -0.15 0.15 0.98"/>
       <joint name="rootx" type="slide" axis="1 0 0" damping="0"/>
       <joint name="rootz" type="slide" axis="0 0 1" damping="0"/>

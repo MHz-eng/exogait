@@ -68,7 +68,7 @@ def biped_xml(body: BodyModel, timestep: float = PHYSICS_TIMESTEP, name: str = "
       <geom contype="1" conaffinity="0" condim="3"/>
     </default>
   </default>
-  <visual><global offwidth="1280" offheight="720"/></visual>
+  <visual><global offwidth="1920" offheight="1080"/></visual>
   <asset>
     <texture name="grid" type="2d" builtin="checker" rgb1=".85 .85 .85" rgb2=".7 .7 .7" width="512" height="512"/>
     <material name="grid" texture="grid" texrepeat="40 40" texuniform="true"/>
@@ -78,6 +78,7 @@ def biped_xml(body: BodyModel, timestep: float = PHYSICS_TIMESTEP, name: str = "
     <geom name="floor" type="plane" size="200 2 0.1" material="grid" contype="0" conaffinity="1" condim="3" friction="{FRICTION_STR}"/>
     <body name="torso" pos="0 0 {hip_h:.4f}">
       <camera name="side" mode="trackcom" pos="0 -3.5 0.2" xyaxes="1 0 0 0 0 1"/>
+      <camera name="wide" mode="trackcom" pos="0 -7.5 0.5" xyaxes="1 0 0 0 0 1" fovy="50"/>
       <joint name="rootx" type="slide" axis="1 0 0" damping="0"/>
       <joint name="rootz" type="slide" axis="0 0 1" damping="0"/>
       <joint name="rooty" type="hinge" axis="0 1 0" damping="0"/>

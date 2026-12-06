@@ -69,7 +69,8 @@ class ExoGaitEnv(gym.Env):
                  init_noise: float = 0.02, model: str = "stick", exo: str | None = None,
                  paretic_strength: float = 1.0, exo_kwargs: dict | None = None,
                  controller: str = "rl", terrain: str = "flat",
-                 rhythm: str = "reference_playback", config: SimConfig = DEFAULT):
+                 rhythm: str = "reference_playback", config: SimConfig = DEFAULT,
+                 camera: str = "side", render_size: tuple[int, int] = (480, 640)):
         if controller not in CONTROLLER_MODES:
             raise ValueError(f"controller must be one of {CONTROLLER_MODES}")
         if terrain not in TERRAINS:
@@ -100,6 +101,8 @@ class ExoGaitEnv(gym.Env):
         self.dt = config.control_dt
         self.max_steps = config.max_steps
         self.render_mode = render_mode
+        self.camera = camera                  # "side" (close), "wide" (whole walkway), "front3q" (human model)
+        self.render_size = render_size        # (height, width) for videos
         self.init_noise = init_noise
         self.h0 = standing_height(self.ref.body)
         self.mass = float(np.sum(self.model.body_mass))
@@ -272,13 +275,19 @@ class ExoGaitEnv(gym.Env):
     def render(self):
         if self.render_mode == "rgb_array":
             if self._renderer is None:
-                self._renderer = mujoco.Renderer(self.model, 480, 640)
-            self._renderer.update_scene(self.data, camera="side")
+                self._renderer = mujoco.Renderer(self.model, *self.render_size)
+            self._renderer.update_scene(self.data, camera=self.camera)
             return self._renderer.render()
         if self.render_mode == "human":
             if self._viewer is None:
                 from mujoco import viewer as mj_viewer
                 self._viewer = mj_viewer.launch_passive(self.model, self.data)
+                # Follow the body from the side; wide = far enough to see several strides.
+                cam = self._viewer.cam
+                cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+                cam.trackbodyid = self.model.body("torso").id
+                cam.distance = 7.0 if self.camera == "wide" else 3.0
+                cam.azimuth, cam.elevation = 90.0, -8.0
             self._viewer.sync()
 
     def close(self):
