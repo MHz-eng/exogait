@@ -51,6 +51,42 @@ Choices worth knowing:
 - `--mirror` trains on the symmetric target the exoskeleton aims for: both legs follow the non-paretic leg, half a cycle apart. Comparing a `patient` policy with a `mirror` policy for the same body is the bridge back to the exoskeleton controller.
 - The policy outputs residuals on top of the reference joint angles, sent to PD servos. The reward is DeepMimic-style (pose, velocity, speed, upright). The details are in `src/exogait/sim/env.py`.
 
+## Phase 1: simulation foundation
+
+Everything later phases build on, in one place.
+
+**Settings.** All physics and control numbers live in `src/exogait/sim/config.py`; both body models read them from there:
+
+| Setting | Value |
+|---|---|
+| Physics timestep | 1 ms (1 kHz), implicitfast |
+| Control rate | 50 Hz (every 20 physics steps, zero-order hold) |
+| Episode length | 20 s (1000 control steps) |
+| Friction (slide, torsion, roll) | 1, 0.02, 0.001 |
+| Fall condition | hip < 60% of standing height or |pitch| > 0.8 rad |
+| Hip range / damping | -40 to 100 deg / 5 Nm s/rad |
+| Hip human torque limit / Kp (70 kg) | 150 Nm / 300 Nm/rad, scaled by mass/70 |
+| Hip exo peak torque | 60 Nm |
+| Knee range / damping | -5 to 120 deg / 5 Nm s/rad |
+| Knee human torque limit / Kp (70 kg) | 150 Nm / 300 Nm/rad, scaled by mass/70 |
+| Knee exo peak torque | 60 Nm |
+| Ankle range / damping | -45 to 30 deg / 3 Nm s/rad |
+| Ankle human torque limit / Kp (70 kg) | 100 Nm / 200 Nm/rad, scaled by mass/70 |
+| Ankle exo peak torque | 50 Nm |
+
+**One environment** (`src/exogait/sim/env.py`, `ExoGaitEnv`) with switches:
+- `controller`: `rl` (reference + learned residual, used so far), `cpg` (rhythm generator only, no learning), `hybrid` (rhythm + learned residual). In Phase 1 the rhythm generator is a placeholder that replays the recorded gait (`control/rhythm.py`). Phase 2 swaps in the Matsuoka CPG behind the same interface, so nothing else changes.
+- `terrain`: `flat` (more in later phases).
+- `model` (`stick`/`human`), `exo` (`none`/`off`/`pid`), `paretic_strength`.
+
+**Logging.** `LoggingWrapper` writes `episode_XXXX.csv` (one row per 20 ms: joint angles, targets, velocities, human and exo torques, GRF per foot, contacts, work) and appends a `summary.csv` row per episode. The row holds falls, distance, speed, joint RMSE, measured step lengths and asymmetry, peak GRF and GRF asymmetry, positive work, and cost of transport (work / (m g d)).
+
+```
+python experiments\rollout.py --subject 2 --video playback.mp4             # no training needed
+python experiments\plot_episode.py logs\s02_patient_stick_cpg_w1_exo-none\episode_0000.csv
+python experiments\rollout.py --run runs\s02_patient_seed0 --video walk.mp4  # a trained policy
+```
+
 ## Human body with an exoskeleton
 
 `--model human` swaps the stick figure for a human-shaped body (pelvis, chest, head, arms, shaped limbs, shoes). The skeleton underneath is the same, so training behaves the same. `--exo pid` straps a powered exoskeleton to the paretic leg: a pelvis belt, thigh and shank struts and cuffs, a foot plate, and motors at the hip, knee and ankle (about 5.4 kg).

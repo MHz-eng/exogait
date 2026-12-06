@@ -1,0 +1,96 @@
+"""Run episodes, log them to CSV, and optionally record a video. No training needed.
+
+Without --run, the joint targets come from the controller switch alone
+(Phase 1: playback of the patient's recorded gait through the PD servos).
+With --run, a trained policy drives the person.
+
+    python experiments/rollout.py --subject 2                          # playback, 3 episodes
+    python experiments/rollout.py --subject 2 --model human --exo pid --weak 0.4 --mirror --video exo.mp4
+    python experiments/rollout.py --run runs/s02_patient_seed0 --video walk.mp4
+    python experiments/plot_episode.py logs/<name>/episode_0000.csv
+
+Logs go to logs/<name>/: episode_XXXX.csv (one row per 20 ms step) and summary.csv.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+
+from exogait.sim.config import CONTROLLER_MODES, TERRAINS
+from exogait.sim.env import ExoGaitEnv
+from exogait.sim.episode_log import LoggingWrapper
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run", type=Path, help="trained run folder (uses its config.json)")
+    ap.add_argument("--subject", type=int, default=2)
+    ap.add_argument("--mirror", action="store_true")
+    ap.add_argument("--model", choices=["stick", "human"], default="stick")
+    ap.add_argument("--exo", choices=["none", "off", "pid"], default="none")
+    ap.add_argument("--weak", type=float, default=1.0)
+    ap.add_argument("--controller", choices=CONTROLLER_MODES, default="cpg")
+    ap.add_argument("--terrain", choices=TERRAINS, default="flat")
+    ap.add_argument("--episodes", type=int, default=3)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--video", help="save the first episode as an mp4 (side camera)")
+    ap.add_argument("--out", type=Path, help="log folder (default logs/<name>)")
+    a = ap.parse_args()
+
+    model = venv = None
+    if a.run:
+        from stable_baselines3 import PPO
+        from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
+        cfg_file = a.run / "config.json"
+        cfg = json.loads(cfg_file.read_text()) if cfg_file.exists() else \
+            dict(subject=int(a.run.name.split("_")[0][1:]), mirror=a.run.name.split("_")[1] == "mirror")
+        name = a.run.name
+    else:
+        cfg = dict(subject=a.subject, mirror=a.mirror, model=a.model,
+                   exo=None if a.exo == "none" else a.exo, paretic_strength=a.weak,
+                   controller=a.controller, terrain=a.terrain)
+        name = (f"s{a.subject:02d}_{'mirror' if a.mirror else 'patient'}_{a.model}_{a.controller}"
+                f"_w{a.weak:g}_exo-{a.exo}")
+    out = a.out or Path("logs") / name
+    render_mode = "rgb_array" if a.video else None
+
+    env = LoggingWrapper(ExoGaitEnv(**cfg, render_mode=render_mode), out, extra={"name": name})
+    if a.run:
+        venv = VecNormalize.load(str(a.run / "vecnormalize.pkl"), DummyVecEnv([lambda: env]))
+        venv.training, venv.norm_reward = False, False
+        model = PPO.load(a.run / "model.zip")
+
+    frames = []
+    for ep in range(a.episodes):
+        if venv is not None:
+            venv.seed(a.seed + ep)
+            obs = venv.reset()
+        else:
+            obs, _ = env.reset(seed=a.seed + ep)
+        done = False
+        while not done:
+            if model is not None:
+                action, _ = model.predict(obs, deterministic=True)
+                obs, _, dones, _ = venv.step(action)
+                done = bool(dones[0])
+            else:
+                obs, _, term, trunc, _ = env.step(np.zeros(6, dtype=np.float32))
+                done = term or trunc
+            if a.video and ep == 0 and not done:
+                frames.append(env.unwrapped.render())
+        s = env.last_summary
+        print(f"episode {ep}: fell={s['fell']}  {s['distance_m']:.2f} m at {s['speed_mps']:.2f} m/s  "
+              f"step asym {s['step_asym_pct']:.1f}%  GRF asym {s['grf_asym_pct']:.1f}%  "
+              f"CoT {s['cot_total']:.2f}")
+    print(f"logs written to {out}")
+    if a.video:
+        import imageio
+        imageio.mimsave(a.video, frames, fps=int(round(1 / env.unwrapped.dt)))
+        print(f"saved {a.video}")
+
+
+if __name__ == "__main__":
+    main()

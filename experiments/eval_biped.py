@@ -14,7 +14,7 @@ import numpy as np
 from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 
-from exogait.sim.env import BipedImitationEnv
+from exogait.sim.env import ExoGaitEnv as BipedImitationEnv
 
 
 def main():

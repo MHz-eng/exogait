@@ -14,17 +14,14 @@ angle targets. Gains scale with body mass.
 from __future__ import annotations
 
 from ..anthropometrics import MASS_FRACTION, BodyModel
+from .config import (DAMPING, FRICTION, INTEGRATOR, JOINT_RANGE, KP,  # noqa: F401 (re-exported)
+                     PHYSICS_TIMESTEP, REFERENCE_MASS, TORQUE_LIMIT)
 
 LEG_NAMES = ("P", "N")
-
-# Range of motion (deg) and servo torque limits (Nm per 70 kg of body mass).
-JOINT_RANGE = {"hip": (-40, 100), "knee": (-5, 120), "ankle": (-45, 30)}
-TORQUE_LIMIT = {"hip": 150.0, "knee": 150.0, "ankle": 100.0}
-KP = {"hip": 300.0, "knee": 300.0, "ankle": 200.0}
-DAMPING = {"hip": 5.0, "knee": 5.0, "ankle": 3.0}
+FRICTION_STR = " ".join(f"{f:g}" for f in FRICTION)
 
 
-def biped_xml(body: BodyModel, timestep: float = 0.002, name: str = "patient_biped") -> str:
+def biped_xml(body: BodyModel, timestep: float = PHYSICS_TIMESTEP, name: str = "patient_biped") -> str:
     H, M = body.height, body.mass
     thigh, shank = body.thigh_length, body.shank_length
     foot = body.foot_length
@@ -32,7 +29,7 @@ def biped_xml(body: BodyModel, timestep: float = 0.002, name: str = "patient_bip
     heel_back = 0.25 * foot       # heel behind the ankle
     torso_len = 0.288 * H         # hip to shoulder
     hip_h = thigh + shank + ankle_h
-    scale = M / 70.0
+    scale = M / REFERENCE_MASS
 
     m_leg = {k: MASS_FRACTION[k] * M for k in ("thigh", "shank", "foot")}
     m_torso = M - 2 * sum(m_leg.values())  # HAT, about 67.8 % as in the report
@@ -50,7 +47,7 @@ def biped_xml(body: BodyModel, timestep: float = 0.002, name: str = "patient_bip
           <geom name="{j('shank')}" type="capsule" fromto="0 0 0 0 0 {-shank:.4f}" size="{r_shank:.4f}" mass="{m_leg['shank']:.3f}" rgba="{rgba}" class="leg"/>
           <body name="{j('foot')}" pos="0 0 {-shank:.4f}">
             <joint name="{j('ankle')}" axis="0 -1 0" range="{JOINT_RANGE['ankle'][0]} {JOINT_RANGE['ankle'][1]}" damping="{DAMPING['ankle']}"/>
-            <geom name="{j('foot')}" type="box" pos="{(foot / 2 - heel_back):.4f} 0 {-ankle_h / 2:.4f}" size="{foot / 2:.4f} 0.045 {ankle_h / 2:.4f}" mass="{m_leg['foot']:.3f}" rgba="{rgba}" class="leg" friction="1.0 0.02 0.001"/>
+            <geom name="{j('foot')}" type="box" pos="{(foot / 2 - heel_back):.4f} 0 {-ankle_h / 2:.4f}" size="{foot / 2:.4f} 0.045 {ankle_h / 2:.4f}" mass="{m_leg['foot']:.3f}" rgba="{rgba}" class="leg" friction="{FRICTION_STR}"/>
             <site name="{j('heel')}" pos="{-heel_back:.4f} 0 {-ankle_h:.4f}" size="0.01"/>
             <site name="{j('toe')}" pos="{(foot - heel_back):.4f} 0 {-ankle_h:.4f}" size="0.01"/>
           </body>
@@ -65,7 +62,7 @@ def biped_xml(body: BodyModel, timestep: float = 0.002, name: str = "patient_bip
 
     return f"""<mujoco model="{name}">
   <compiler angle="degree" inertiafromgeom="true"/>
-  <option timestep="{timestep}" integrator="implicitfast"/>
+  <option timestep="{timestep}" integrator="{INTEGRATOR}"/>
   <default>
     <default class="leg">
       <geom contype="1" conaffinity="0" condim="3"/>
@@ -78,7 +75,7 @@ def biped_xml(body: BodyModel, timestep: float = 0.002, name: str = "patient_bip
   </asset>
   <worldbody>
     <light pos="0 -3 4" dir="0 1 -1"/>
-    <geom name="floor" type="plane" size="200 2 0.1" material="grid" contype="0" conaffinity="1" condim="3" friction="1.0 0.02 0.001"/>
+    <geom name="floor" type="plane" size="200 2 0.1" material="grid" contype="0" conaffinity="1" condim="3" friction="{FRICTION_STR}"/>
     <body name="torso" pos="0 0 {hip_h:.4f}">
       <camera name="side" mode="trackcom" pos="0 -3.5 0.2" xyaxes="1 0 0 0 0 1"/>
       <joint name="rootx" type="slide" axis="1 0 0" damping="0"/>

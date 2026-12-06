@@ -29,11 +29,9 @@ multiplied by EXO_PEAK_TORQUE (the motor's gear).
 from __future__ import annotations
 
 from ..anthropometrics import MASS_FRACTION, BodyModel
-from .biped import DAMPING, JOINT_RANGE, KP, TORQUE_LIMIT
-
-EXO_PEAK_TORQUE = {"hip": 60.0, "knee": 60.0, "ankle": 50.0}   # Nm, typical powered-orthosis range
-EXO_MASS = {"hip_unit": 1.5, "thigh": 1.2, "knee_unit": 1.0, "shank": 0.8,
-            "ankle_unit": 0.6, "foot_plate": 0.3}                  # kg
+from .biped import FRICTION_STR
+from .config import (DAMPING, EXO_MASS, EXO_PEAK_TORQUE, INTEGRATOR,  # noqa: F401 (re-exported)
+                     JOINT_RANGE, KP, PHYSICS_TIMESTEP, REFERENCE_MASS, TORQUE_LIMIT)
 
 SKIN, SHIRT, TROUSERS = ".87 .72 .60 1", ".25 .45 .65 1", ".22 .24 .30 1"
 SHOE, EXO_FRAME, EXO_MOTOR, EXO_STRAP = ".12 .12 .12 1", ".75 .77 .80 1", ".95 .55 .10 1", ".10 .10 .12 .9"
@@ -41,14 +39,14 @@ VIS = 'contype="0" conaffinity="0" mass="0.0001"'   # visual only
 
 
 def human_exo_xml(body: BodyModel, exo: bool = True, paretic_strength: float = 1.0,
-                  timestep: float = 0.002, name: str = "patient_human_exo") -> str:
+                  timestep: float = PHYSICS_TIMESTEP, name: str = "patient_human_exo") -> str:
     H, M = body.height, body.mass
     s = H / 1.75
     thigh, shank, foot = body.thigh_length, body.shank_length, body.foot_length
     ankle_h, heel_back = 0.039 * H, 0.25 * foot
     torso_len = 0.288 * H
     hip_h = thigh + shank + ankle_h
-    scale = M / 70.0
+    scale = M / REFERENCE_MASS
     m_leg = {k: MASS_FRACTION[k] * M for k in ("thigh", "shank", "foot")}
     m_torso = M - 2 * sum(m_leg.values())
     r_thigh, r_shank, r_torso = 0.06 * H / 1.7, 0.045 * H / 1.7, 0.10 * H / 1.7
@@ -96,7 +94,7 @@ def human_exo_xml(body: BodyModel, exo: bool = True, paretic_strength: float = 1
           <geom type="ellipsoid" pos="-0.01 0 {-shank * 0.42:.4f}" size="{0.055 * s:.4f} {0.055 * s:.4f} {shank * 0.5:.4f}" rgba="{TROUSERS}" {VIS}/>{exo_parts('shank', lat) if is_exo else ''}
           <body name="{j('foot')}" pos="0 0 {-shank:.4f}">
             <joint name="{j('ankle')}" axis="0 -1 0" range="{JOINT_RANGE['ankle'][0]} {JOINT_RANGE['ankle'][1]}" damping="{DAMPING['ankle']}"/>
-            <geom name="{j('foot')}" type="box" pos="{(foot / 2 - heel_back):.4f} 0 {-ankle_h / 2:.4f}" size="{foot / 2:.4f} 0.045 {ankle_h / 2:.4f}" mass="{m_leg['foot']:.3f}" rgba="0 0 0 0" class="leg" friction="1.0 0.02 0.001"/>
+            <geom name="{j('foot')}" type="box" pos="{(foot / 2 - heel_back):.4f} 0 {-ankle_h / 2:.4f}" size="{foot / 2:.4f} 0.045 {ankle_h / 2:.4f}" mass="{m_leg['foot']:.3f}" rgba="0 0 0 0" class="leg" friction="{FRICTION_STR}"/>
             <geom type="ellipsoid" pos="{(foot / 2 - heel_back):.4f} 0 {-ankle_h * 0.55:.4f}" size="{foot * 0.55:.4f} 0.05 {ankle_h * 0.6:.4f}" rgba="{SHOE}" {VIS}/>{exo_parts('foot', lat) if is_exo else ''}
             <site name="{j('heel')}" pos="{-heel_back:.4f} 0 {-ankle_h:.4f}" size="0.01"/>
             <site name="{j('toe')}" pos="{(foot - heel_back):.4f} 0 {-ankle_h:.4f}" size="0.01"/>
@@ -124,7 +122,7 @@ def human_exo_xml(body: BodyModel, exo: bool = True, paretic_strength: float = 1
 
     return f"""<mujoco model="{name}">
   <compiler angle="degree" inertiafromgeom="true"/>
-  <option timestep="{timestep}" integrator="implicitfast"/>
+  <option timestep="{timestep}" integrator="{INTEGRATOR}"/>
   <default>
     <default class="leg">
       <geom contype="1" conaffinity="0" condim="3"/>
@@ -138,7 +136,7 @@ def human_exo_xml(body: BodyModel, exo: bool = True, paretic_strength: float = 1
   </asset>
   <worldbody>
     <light pos="0 -3 4" dir="0 1 -1"/>
-    <geom name="floor" type="plane" size="200 2 0.1" material="grid" contype="0" conaffinity="1" condim="3" friction="1.0 0.02 0.001"/>
+    <geom name="floor" type="plane" size="200 2 0.1" material="grid" contype="0" conaffinity="1" condim="3" friction="{FRICTION_STR}"/>
     <body name="torso" pos="0 0 {hip_h:.4f}">
       <camera name="side" mode="trackcom" pos="0 -3.2 0.1" xyaxes="1 0 0 0 0 1"/>
       <camera name="front3q" mode="trackcom" pos="2.2 -2.2 0.4" xyaxes="0.707 0.707 0 -0.15 0.15 0.98"/>

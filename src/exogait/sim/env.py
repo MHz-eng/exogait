@@ -1,13 +1,29 @@
-"""Gymnasium environment: a patient-scaled biped learns to walk by imitating
-that patient's recorded gait (DeepMimic-style imitation reward).
+"""The one reusable environment for every phase of the project.
 
-Action: 6 residuals in [-1, 1]. Each joint target = reference angle at the
-current gait phase + residual * ACTION_SCALE, sent to the PD servos. Starting
-from the reference makes learning much faster than raw torques.
+A patient-scaled body walks in MuJoCo. Physics runs at 1 kHz and the
+controller at 50 Hz (both set in config.py). Each control step, joint targets
+are sent to the body's position servos and held for 20 physics steps.
 
-Observation (25): torso height offset from standing (rootz), torso pitch, 6 joint angles,
-3 root velocities, 6 joint velocities, sin/cos of gait phase, 6 reference
-joint targets.
+Switches
+--------
+controller  where the joint targets come from:
+    "rl"      reference gait at the current phase + policy residual (the setup
+              used so far; the policy action is 6 residuals in [-1, 1])
+    "cpg"     a rhythm generator alone; the policy action is ignored.
+              Phase 1 placeholder: replay of the recorded gait. Phase 2 swaps
+              in a Matsuoka CPG behind the same interface (control/rhythm.py).
+    "hybrid"  rhythm generator + policy residual. With the Phase 1 placeholder
+              this behaves like "rl"; it diverges once the CPG exists.
+terrain     "flat" (others arrive with later phases)
+model       "stick" (7-link biped) or "human" (same skeleton, human-shaped,
+            can wear the exoskeleton)
+exo         None, "off" (worn, unpowered) or "pid" (PID mirroring exo).
+            The exo runs its own controller; the policy plays the person.
+paretic_strength  scales the person's paretic-side torque limits (stroke weakness)
+
+Observation (25): torso height offset from standing (rootz), torso pitch, 6
+joint angles, 3 root velocities, 6 joint velocities, sin/cos of gait phase, 6
+reference joint targets.
 
 Reward (max 1 per step):
   0.55 * pose tracking    exp(-2 * sum (q - q_ref)^2)
@@ -16,20 +32,13 @@ Reward (max 1 per step):
   0.20 * torso upright    exp(-10 * pitch^2)
   - 0.01 * |action|^2
 
-Episodes end when the torso drops below 60 % of standing hip height, pitches
-more than ~45 deg, or after max_steps.
+Episodes end on a fall (hip below 60 % of standing height, |pitch| > 0.8 rad,
+or the torso touching the floor) or after 20 s.
 
-Model options:
-  model="stick"  the 7-link biped (biped.py)
-  model="human"  same skeleton, human-shaped, can wear an exoskeleton (human.py)
-  exo=None       no exoskeleton
-  exo="off"      exo worn but unpowered (adds its mass only)
-  exo="pid"      exo driven by the PID mirroring controller (control/pid.py)
-  paretic_strength  scales the human's paretic-side torque limits (stroke weakness)
-
-The exo is not controlled by the policy. The policy is the *person*; the exo
-runs its own controller, and the person learns to walk with it, which is how
-human-exo co-adaptation is usually simulated.
+Per-step info (used by the logger): joint angles and velocities, human and exo
+torques, ground reaction force per foot (world frame, N), foot contacts, and
+the positive mechanical work done in that step by the person and by the exo
+(integrated at 1 kHz, J).
 """
 from __future__ import annotations
 
@@ -39,51 +48,69 @@ import numpy as np
 from gymnasium import spaces
 
 from ..control.pid import CONTROLLERS
+from ..control.rhythm import RHYTHMS
 from .biped import biped_xml, standing_height
-from .human import EXO_PEAK_TORQUE, human_exo_xml
+from .config import (CONTROLLER_MODES, DEFAULT, EXO_PEAK_TORQUE, FALL_HEIGHT_FRACTION,
+                     FALL_PITCH_RAD, TERRAINS, SimConfig)
+from .human import human_exo_xml
 from .reference import ReferenceGait, get_reference
 
 ACTION_SCALE = 0.5   # rad of residual at |action| = 1
 N_ROOT = 3           # rootx, rootz, rooty
 N_JOINTS = 6         # P hip, knee, ankle, N hip, knee, ankle (same order as the reference)
+G = 9.81
 
 
-class BipedImitationEnv(gym.Env):
+class ExoGaitEnv(gym.Env):
     metadata = {"render_modes": ["human", "rgb_array"], "render_fps": 50}
 
     def __init__(self, subject: int = 2, mirror: bool = False,
-                 reference: ReferenceGait | None = None, frame_skip: int = 10,
-                 max_steps: int = 1000, render_mode: str | None = None,
+                 reference: ReferenceGait | None = None, render_mode: str | None = None,
                  init_noise: float = 0.02, model: str = "stick", exo: str | None = None,
-                 paretic_strength: float = 1.0, exo_kwargs: dict | None = None):
+                 paretic_strength: float = 1.0, exo_kwargs: dict | None = None,
+                 controller: str = "rl", terrain: str = "flat",
+                 rhythm: str = "reference_playback", config: SimConfig = DEFAULT):
+        if controller not in CONTROLLER_MODES:
+            raise ValueError(f"controller must be one of {CONTROLLER_MODES}")
+        if terrain not in TERRAINS:
+            raise NotImplementedError(f"terrain '{terrain}' arrives in a later phase; use {TERRAINS}")
+        if model == "stick" and (exo or paretic_strength != 1.0):
+            raise ValueError("The exoskeleton and weakness options need model='human'.")
         self.ref = reference or get_reference(subject, mirror=mirror)
         if self.ref.body is None:
             raise ValueError("Reference has no body model; re-export the references.")
-        if model == "stick" and (exo or paretic_strength != 1.0):
-            raise ValueError("The exoskeleton and weakness options need model='human'.")
+
+        self.cfg = config
+        self.controller_mode, self.terrain, self.model_name = controller, terrain, model
         if model == "human":
-            xml = human_exo_xml(self.ref.body, exo=exo is not None, paretic_strength=paretic_strength)
+            xml = human_exo_xml(self.ref.body, exo=exo is not None,
+                                paretic_strength=paretic_strength, timestep=config.timestep)
         else:
-            xml = biped_xml(self.ref.body)
+            xml = biped_xml(self.ref.body, timestep=config.timestep)
         self.model = mujoco.MjModel.from_xml_string(xml)
+        self.data = mujoco.MjData(self.model)
+
+        self.rhythm = RHYTHMS[rhythm](self.ref)
         self.exo = exo
         self.exo_controller = CONTROLLERS[exo](**(exo_kwargs or {})) if exo else None
         self._exo_peak = np.array([EXO_PEAK_TORQUE[j] for j in ("hip", "knee", "ankle")])
-        # The exo's target: the non-paretic leg mirrored onto the paretic side.
         self._exo_ref = self.ref if self.ref.mirrored else self.ref.mirror_healthy()
-        self.data = mujoco.MjData(self.model)
-        self.frame_skip = frame_skip
-        self.dt = self.model.opt.timestep * frame_skip
-        self.max_steps = max_steps
+
+        self.frame_skip = config.frame_skip
+        self.dt = config.control_dt
+        self.max_steps = config.max_steps
         self.render_mode = render_mode
         self.init_noise = init_noise
         self.h0 = standing_height(self.ref.body)
+        self.mass = float(np.sum(self.model.body_mass))
 
         self._ctrl_lo = self.model.actuator_ctrlrange[:N_JOINTS, 0].copy()   # human servos only
         self._ctrl_hi = self.model.actuator_ctrlrange[:N_JOINTS, 1].copy()
         self._sites = [self.model.site(f"{s}_{p}").id for s in ("P", "N") for p in ("heel", "toe")]
         self._floor = self.model.geom("floor").id
         self._torso_geom = self.model.geom("torso").id
+        self._foot_geom = {leg: self.model.geom(f"{leg}_foot").id for leg in ("P", "N")}
+        self._heel = {leg: self.model.site(f"{leg}_heel").id for leg in ("P", "N")}
 
         self.action_space = spaces.Box(-1.0, 1.0, (N_JOINTS,), np.float32)
         self.observation_space = spaces.Box(-np.inf, np.inf, (25,), np.float32)
@@ -92,7 +119,7 @@ class BipedImitationEnv(gym.Env):
         self.phase0 = 0.0
         self.steps = 0
 
-    # --- gait phase -------------------------------------------------------
+    # --- gait phase and state ------------------------------------------------
     @property
     def phase(self) -> float:
         return (self.phase0 + self.data.time / self.ref.stride_time) % 1.0
@@ -119,11 +146,11 @@ class BipedImitationEnv(gym.Env):
         self.phase0 = float(opts["phase0"]) if "phase0" in opts else float(self.np_random.uniform())
         q_ref = self.ref.at_phase(self.phase0)
         dq_ref = self.ref.velocity_at_phase(self.phase0)
-        noise = self.init_noise
-        self.data.qpos[N_ROOT:] = q_ref + self.np_random.normal(0, noise, N_JOINTS)
-        self.data.qvel[N_ROOT:] = dq_ref + self.np_random.normal(0, noise, N_JOINTS)
+        self.data.qpos[N_ROOT:] = q_ref + self.np_random.normal(0, self.init_noise, N_JOINTS)
+        self.data.qvel[N_ROOT:] = dq_ref + self.np_random.normal(0, self.init_noise, N_JOINTS)
         self.data.qvel[0] = self.ref.speed
         self.data.ctrl[:N_JOINTS] = np.clip(q_ref, self._ctrl_lo, self._ctrl_hi)
+        self.rhythm.reset(self.phase0)
         if self.exo_controller is not None:
             self.exo_controller.reset()
         # Drop the body so the lowest foot point just touches the floor.
@@ -134,33 +161,77 @@ class BipedImitationEnv(gym.Env):
         self.steps = 0
         return self._obs(), {}
 
+    def joint_targets(self, action: np.ndarray, phase: float) -> np.ndarray:
+        if self.controller_mode == "rl":
+            return self.ref.at_phase(phase) + ACTION_SCALE * action
+        base = self.rhythm.targets(phase, self.dt)
+        if self.controller_mode == "cpg":
+            return base
+        return base + ACTION_SCALE * action   # hybrid
+
     def step(self, action):
         action = np.clip(np.asarray(action, dtype=float), -1, 1)
-        t_next = self.data.time + self.dt
-        phase_next = (self.phase0 + t_next / self.ref.stride_time) % 1.0
-        target = self.ref.at_phase(phase_next) + ACTION_SCALE * action
+        phase_next = (self.phase0 + (self.data.time + self.dt) / self.ref.stride_time) % 1.0
+        target = self.joint_targets(action, phase_next)
         self.data.ctrl[:N_JOINTS] = np.clip(target, self._ctrl_lo, self._ctrl_hi)
         exo_tau = np.zeros(3)
         if self.exo_controller is not None:
-            # Exo torque is updated at the policy rate (50 Hz) and held between steps.
+            # Exo torque is computed at the control rate and held between updates.
             exo_tau = np.clip(self.exo_controller(self), -self._exo_peak, self._exo_peak)
             self.data.ctrl[N_JOINTS:N_JOINTS + 3] = exo_tau / self._exo_peak
         x0 = self.data.qpos[0]
-        mujoco.mj_step(self.model, self.data, nstep=self.frame_skip)
+
+        # Step the physics at 1 kHz, integrating positive mechanical work as we go.
+        h = self.model.opt.timestep
+        work_human = work_exo = 0.0
+        for _ in range(self.frame_skip):
+            mujoco.mj_step(self.model, self.data)
+            dq = self.data.qvel[N_ROOT:]
+            work_human += float(np.clip(self.data.actuator_force[:N_JOINTS] * dq, 0, None).sum()) * h
+            if self.exo_controller is not None:
+                exo_force = self.data.actuator_force[N_JOINTS:N_JOINTS + 3]
+                work_exo += float(np.clip(exo_force * dq[:3], 0, None).sum()) * h
         self.steps += 1
 
         reward, terms = self._reward(action)
         terminated = self._fallen()
         truncated = self.steps >= self.max_steps
+        grf = {leg: self.foot_grf(leg) for leg in ("P", "N")}
         info = {**terms, "x": float(self.data.qpos[0]), "dx": float(self.data.qpos[0] - x0),
-                "phase": self.phase, "P_contact": self._foot_contact("P"),
-                "N_contact": self._foot_contact("N"),
+                "t": float(self.data.time), "phase": self.phase,
+                "q": self.data.qpos[N_ROOT:].copy(), "dq": self.data.qvel[N_ROOT:].copy(),
+                "q_target": np.asarray(target, dtype=float),
+                "root": self.data.qpos[:N_ROOT].copy(), "root_vel": self.data.qvel[:N_ROOT].copy(),
+                "torso_height": self.torso_height,
+                "P_contact": bool(grf["P"][2] > 1e-6), "N_contact": bool(grf["N"][2] > 1e-6),
+                "grf_P": grf["P"], "grf_N": grf["N"],
+                "heel_x_P": float(self.data.site_xpos[self._heel["P"]][0]),
+                "heel_x_N": float(self.data.site_xpos[self._heel["N"]][0]),
+                "human_torque": self.data.actuator_force[:N_JOINTS].copy(),
                 "exo_torque": exo_tau,
                 "exo_power": exo_tau * self.data.qvel[N_ROOT:N_ROOT + 3],
-                "human_torque": self.data.actuator_force[:N_JOINTS].copy()}
+                "work_human_J": work_human, "work_exo_J": work_exo,
+                "fell": bool(terminated), "mass_kg": self.mass}
         if self.render_mode == "human":
             self.render()
         return self._obs(), reward, terminated, truncated, info
+
+    # --- measurements ------------------------------------------------------------
+    def foot_grf(self, leg: str) -> np.ndarray:
+        """Ground reaction force on one foot, world frame (x forward, z up), in N."""
+        gid = self._foot_geom[leg]
+        total = np.zeros(3)
+        f6 = np.zeros(6)
+        for i in range(self.data.ncon):
+            c = self.data.contact[i]
+            if {c.geom1, c.geom2} != {self._floor, gid}:
+                continue
+            mujoco.mj_contactForce(self.model, self.data, i, f6)
+            # Contact frame rows: normal, tangent1, tangent2. The force acts on
+            # geom2 along +normal, so flip it when the foot is geom1.
+            world = c.frame.reshape(3, 3).T @ f6[:3]
+            total += world if c.geom2 == gid else -world
+        return total
 
     # --- internals ------------------------------------------------------------
     def _obs(self) -> np.ndarray:
@@ -182,10 +253,11 @@ class BipedImitationEnv(gym.Env):
         effort = 0.01 * float(np.sum(action ** 2))
         r = 0.55 * pose + 0.05 * vel + 0.20 * speed + 0.20 * upright - effort
         return float(r), {"r_pose": pose, "r_vel": vel, "r_speed": speed, "r_upright": upright,
-                          "joint_err_rad": q - q_ref}
+                          "joint_err_rad": q - q_ref, "q_ref": q_ref}
 
     def _fallen(self) -> bool:
-        if self.torso_height < 0.6 * self.h0 or abs(self.data.qpos[2]) > 0.8:
+        if (self.torso_height < FALL_HEIGHT_FRACTION * self.h0
+                or abs(self.data.qpos[2]) > FALL_PITCH_RAD):
             return True
         for c in self.data.contact[: self.data.ncon]:
             if {c.geom1, c.geom2} == {self._floor, self._torso_geom}:
@@ -193,7 +265,7 @@ class BipedImitationEnv(gym.Env):
         return False
 
     def _foot_contact(self, leg: str) -> bool:
-        gid = self.model.geom(f"{leg}_foot").id
+        gid = self._foot_geom[leg]
         return any({c.geom1, c.geom2} == {self._floor, gid} for c in self.data.contact[: self.data.ncon])
 
     # --- rendering ------------------------------------------------------------
@@ -218,5 +290,9 @@ class BipedImitationEnv(gym.Env):
             self._renderer = None
 
 
+# Earlier scripts and saved runs use this name.
+BipedImitationEnv = ExoGaitEnv
+
+
 def register() -> None:
-    gym.register(id="exogait/BipedImitation-v0", entry_point="exogait.sim.env:BipedImitationEnv")
+    gym.register(id="exogait/ExoGait-v0", entry_point="exogait.sim.env:ExoGaitEnv")
