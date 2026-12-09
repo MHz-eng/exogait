@@ -10,8 +10,11 @@ controller  where the joint targets come from:
     "rl"      reference gait at the current phase + policy residual (the setup
               used so far; the policy action is 6 residuals in [-1, 1])
     "cpg"     a rhythm generator alone; the policy action is ignored.
-              Phase 1 placeholder: replay of the recorded gait. Phase 2 swaps
-              in a Matsuoka CPG behind the same interface (control/rhythm.py).
+              rhythm="reference_playback": replay of the recorded gait (Phase 1).
+              rhythm="matsuoka": the Phase 2 Matsuoka CPG walker
+              (control/cpg.py). It drives the joints with torques from its own
+              joint PID at 1 kHz, so the human joint actuators switch from
+              position servos to torque motors.
     "hybrid"  rhythm generator + policy residual. With the Phase 1 placeholder
               this behaves like "rl"; it diverges once the CPG exists.
 terrain     "flat" (others arrive with later phases)
@@ -20,6 +23,9 @@ model       "stick" (7-link biped) or "human" (same skeleton, human-shaped,
 exo         None, "off" (worn, unpowered) or "pid" (PID mirroring exo).
             The exo runs its own controller; the policy plays the person.
 paretic_strength  scales the person's paretic-side torque limits (stroke weakness)
+rhythm_kwargs     passed to the rhythm generator, e.g. {"params": "results/cpg_params.json"}
+
+push(force, duration) applies a horizontal push to the torso (stability tests).
 
 Observation (25): torso height offset from standing (rootz), torso pitch, 6
 joint angles, 3 root velocities, 6 joint velocities, sin/cos of gait phase, 6
@@ -69,7 +75,8 @@ class ExoGaitEnv(gym.Env):
                  init_noise: float = 0.02, model: str = "stick", exo: str | None = None,
                  paretic_strength: float = 1.0, exo_kwargs: dict | None = None,
                  controller: str = "rl", terrain: str = "flat",
-                 rhythm: str = "reference_playback", config: SimConfig = DEFAULT,
+                 rhythm: str = "reference_playback", rhythm_kwargs: dict | None = None,
+                 config: SimConfig = DEFAULT,
                  camera: str = "side", render_size: tuple[int, int] = (480, 640)):
         if controller not in CONTROLLER_MODES:
             raise ValueError(f"controller must be one of {CONTROLLER_MODES}")
@@ -91,7 +98,11 @@ class ExoGaitEnv(gym.Env):
         self.model = mujoco.MjModel.from_xml_string(xml)
         self.data = mujoco.MjData(self.model)
 
-        self.rhythm = RHYTHMS[rhythm](self.ref)
+        self.rhythm = RHYTHMS[rhythm](self.ref, **(rhythm_kwargs or {}))
+        self.uses_rhythm = controller in ("cpg", "hybrid")
+        self.torque_mode = self.uses_rhythm and getattr(self.rhythm, "torque_control", False)
+        if self.torque_mode and controller == "hybrid":
+            raise NotImplementedError("hybrid control with the Matsuoka CPG arrives in Phase 4")
         self.exo = exo
         self.exo_controller = CONTROLLERS[exo](**(exo_kwargs or {})) if exo else None
         self._exo_peak = np.array([EXO_PEAK_TORQUE[j] for j in ("hip", "knee", "ankle")])
@@ -107,8 +118,20 @@ class ExoGaitEnv(gym.Env):
         self.h0 = standing_height(self.ref.body)
         self.mass = float(np.sum(self.model.body_mass))
 
-        self._ctrl_lo = self.model.actuator_ctrlrange[:N_JOINTS, 0].copy()   # human servos only
+        if self.torque_mode:
+            # Turn the human position servos into torque motors (force = ctrl, within the
+            # same torque limits), so the CPG's own joint PID sets the torque.
+            for i in range(N_JOINTS):
+                self.model.actuator_gainprm[i, :] = 0.0
+                self.model.actuator_gainprm[i, 0] = 1.0
+                self.model.actuator_biasprm[i, :] = 0.0
+                self.model.actuator_ctrlrange[i] = self.model.actuator_forcerange[i]
+        self._ctrl_lo = self.model.actuator_ctrlrange[:N_JOINTS, 0].copy()   # human actuators only
         self._ctrl_hi = self.model.actuator_ctrlrange[:N_JOINTS, 1].copy()
+        self._torso_body = self.model.body("torso").id
+        self._foot_body = {leg: self.model.body(f"{leg}_foot").id for leg in ("P", "N")}
+        self._push = np.zeros(3)
+        self._push_steps = 0
         self._sites = [self.model.site(f"{s}_{p}").id for s in ("P", "N") for p in ("heel", "toe")]
         self._floor = self.model.geom("floor").id
         self._torso_geom = self.model.geom("torso").id
@@ -125,7 +148,15 @@ class ExoGaitEnv(gym.Env):
     # --- gait phase and state ------------------------------------------------
     @property
     def phase(self) -> float:
+        """Gait phase in [0, 1), 0 = paretic initial contact. A CPG keeps its own phase."""
+        if self.uses_rhythm and hasattr(self.rhythm, "phase"):
+            return self.rhythm.phase
         return (self.phase0 + self.data.time / self.ref.stride_time) % 1.0
+
+    def push(self, force: float, duration: float = 0.1) -> None:
+        """Horizontal push on the torso (N, + forward) for `duration` seconds."""
+        self._push = np.array([force, 0.0, 0.0])
+        self._push_steps = int(round(duration / self.model.opt.timestep))
 
     @property
     def torso_height(self) -> float:
@@ -147,13 +178,23 @@ class ExoGaitEnv(gym.Env):
         # Reference state initialisation: start at a random point in the gait cycle.
         opts = options or {}
         self.phase0 = float(opts["phase0"]) if "phase0" in opts else float(self.np_random.uniform())
-        q_ref = self.ref.at_phase(self.phase0)
-        dq_ref = self.ref.velocity_at_phase(self.phase0)
-        self.data.qpos[N_ROOT:] = q_ref + self.np_random.normal(0, self.init_noise, N_JOINTS)
-        self.data.qvel[N_ROOT:] = dq_ref + self.np_random.normal(0, self.init_noise, N_JOINTS)
-        self.data.qvel[0] = self.ref.speed
-        self.data.ctrl[:N_JOINTS] = np.clip(q_ref, self._ctrl_lo, self._ctrl_hi)
         self.rhythm.reset(self.phase0)
+        self._push_steps = 0
+        self.data.xfrc_applied[:] = 0.0
+        if self.uses_rhythm and hasattr(self.rhythm, "initial_pose"):
+            # A CPG starts from its own state: put the body in the matching pose.
+            q0, v0 = self.rhythm.initial_pose()
+            self.data.qpos[N_ROOT:] = q0 + self.np_random.normal(0, self.init_noise, N_JOINTS)
+            self.data.qvel[N_ROOT:] = self.np_random.normal(0, self.init_noise, N_JOINTS)
+            self.data.qvel[0] = v0
+            self.data.ctrl[:N_JOINTS] = 0.0
+        else:
+            q_ref = self.ref.at_phase(self.phase0)
+            dq_ref = self.ref.velocity_at_phase(self.phase0)
+            self.data.qpos[N_ROOT:] = q_ref + self.np_random.normal(0, self.init_noise, N_JOINTS)
+            self.data.qvel[N_ROOT:] = dq_ref + self.np_random.normal(0, self.init_noise, N_JOINTS)
+            self.data.qvel[0] = self.ref.speed
+            self.data.ctrl[:N_JOINTS] = np.clip(q_ref, self._ctrl_lo, self._ctrl_hi)
         if self.exo_controller is not None:
             self.exo_controller.reset()
         # Drop the body so the lowest foot point just touches the floor.
@@ -167,6 +208,8 @@ class ExoGaitEnv(gym.Env):
     def joint_targets(self, action: np.ndarray, phase: float) -> np.ndarray:
         if self.controller_mode == "rl":
             return self.ref.at_phase(phase) + ACTION_SCALE * action
+        if self.torque_mode:
+            return self.rhythm.command(self)
         base = self.rhythm.targets(phase, self.dt)
         if self.controller_mode == "cpg":
             return base
@@ -176,7 +219,8 @@ class ExoGaitEnv(gym.Env):
         action = np.clip(np.asarray(action, dtype=float), -1, 1)
         phase_next = (self.phase0 + (self.data.time + self.dt) / self.ref.stride_time) % 1.0
         target = self.joint_targets(action, phase_next)
-        self.data.ctrl[:N_JOINTS] = np.clip(target, self._ctrl_lo, self._ctrl_hi)
+        if not self.torque_mode:
+            self.data.ctrl[:N_JOINTS] = np.clip(target, self._ctrl_lo, self._ctrl_hi)
         exo_tau = np.zeros(3)
         if self.exo_controller is not None:
             # Exo torque is computed at the control rate and held between updates.
@@ -188,6 +232,13 @@ class ExoGaitEnv(gym.Env):
         h = self.model.opt.timestep
         work_human = work_exo = 0.0
         for _ in range(self.frame_skip):
+            if self.torque_mode:   # the CPG's joint PID runs at the physics rate
+                self.data.ctrl[:N_JOINTS] = np.clip(self.rhythm.torques(self), self._ctrl_lo, self._ctrl_hi)
+            if self._push_steps > 0:
+                self.data.xfrc_applied[self._torso_body, :3] = self._push
+                self._push_steps -= 1
+            else:
+                self.data.xfrc_applied[self._torso_body, :3] = 0.0
             mujoco.mj_step(self.model, self.data)
             dq = self.data.qvel[N_ROOT:]
             work_human += float(np.clip(self.data.actuator_force[:N_JOINTS] * dq, 0, None).sum()) * h
@@ -215,6 +266,9 @@ class ExoGaitEnv(gym.Env):
                 "exo_power": exo_tau * self.data.qvel[N_ROOT:N_ROOT + 3],
                 "work_human_J": work_human, "work_exo_J": work_exo,
                 "fell": bool(terminated), "mass_kg": self.mass}
+        if self.torque_mode:
+            info.update(cpg_net=self.rhythm.net.net.copy(), swing=self.rhythm.swing.copy(),
+                        cpg_resets=self.rhythm.n_resets)
         if self.render_mode == "human":
             self.render()
         return self._obs(), reward, terminated, truncated, info

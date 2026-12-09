@@ -1,0 +1,14 @@
+  Dissertation oscillator period            2.36 s
+  Left/right correlation (-1 = anti-phase)  -1.00
+  CPG stride period                         1.12 s
+  Episodes without a fall                   5 / 5
+  Walking speed                             1.02 m/s (sd 0.01)
+  Cadence                                   109 steps/min
+  Stride time variability (CV)              1.7 %
+  Torso pitch RMS                           2.6 deg
+  Hip height range                          15.3 cm
+  Step length asymmetry                     10.9 %
+  Cost of transport (mechanical)            1.01
+  Largest forward push survived             50 N for 0.1 s
+  Largest backward push survived            400 N for 0.1 s
+  Speed range from the period sweep         0.88-1.02 m/s (3/5 periods walked)

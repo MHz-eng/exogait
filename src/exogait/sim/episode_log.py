@@ -66,6 +66,11 @@ class EpisodeRecorder:
                         f"heel_x_{leg}": info[f"heel_x_{leg}"]})
         row.update(work_human_J=info["work_human_J"], work_exo_J=info["work_exo_J"],
                    fell=int(info["fell"]), mass_kg=info["mass_kg"])
+        if "cpg_net" in info:   # Phase 2 CPG outputs
+            for i, leg in enumerate(("P", "N")):
+                row[f"cpg_net_{leg}"] = float(info["cpg_net"][i])
+                row[f"swing_{leg}"] = int(info["swing"][i])
+            row["cpg_resets"] = int(info["cpg_resets"])
         if action is not None:
             for i, k in enumerate(JOINT_KEYS):
                 row[f"action_{k}"] = float(np.asarray(action).ravel()[i])

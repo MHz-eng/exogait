@@ -2,9 +2,10 @@
 
 The environment asks a rhythm generator for 6 joint targets (P hip, knee,
 ankle, N hip, knee, ankle, in rad). In Phase 1 the only generator is
-ReferencePlayback, which replays the patient's recorded gait by phase. It is
-the placeholder that Phase 2 replaces with a Matsuoka CPG, keeping the same
-interface, so the environment and logging do not change.
+ReferencePlayback, which replays the patient's recorded gait by phase.
+Phase 2 adds "matsuoka", the CPG walker in cpg.py. It also uses sensory
+feedback and its own joint PID, so the environment calls its command() at
+50 Hz and torques() at 1 kHz instead of targets().
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ class ReferencePlayback:
 
     name = "reference_playback"
 
-    def __init__(self, reference):
+    def __init__(self, reference, **_):
         self.ref = reference
 
     def reset(self, phase0: float) -> None:
@@ -26,4 +27,6 @@ class ReferencePlayback:
         return self.ref.at_phase(phase)
 
 
-RHYTHMS = {"reference_playback": ReferencePlayback}
+from .cpg import matsuoka_walker  # noqa: E402
+
+RHYTHMS = {"reference_playback": ReferencePlayback, "matsuoka": matsuoka_walker}

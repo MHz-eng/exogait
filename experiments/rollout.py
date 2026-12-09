@@ -36,6 +36,11 @@ def main():
     ap.add_argument("--weak", type=float, default=1.0)
     ap.add_argument("--controller", choices=CONTROLLER_MODES, default="cpg")
     ap.add_argument("--terrain", choices=TERRAINS, default="flat")
+    ap.add_argument("--rhythm", choices=["reference_playback", "matsuoka"], default="reference_playback",
+                    help="with --controller cpg: recorded-gait playback (Phase 1) or the Matsuoka CPG (Phase 2)")
+    ap.add_argument("--cpg-params", type=Path, default=Path("results/cpg_params.json"),
+                    help="CPG parameter file for --rhythm matsuoka (built-in defaults if missing)")
+    ap.add_argument("--noise", type=float, default=0.02, help="random joint-angle noise at the start (rad)")
     ap.add_argument("--episodes", type=int, default=3)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--video", help="save the first episode as an mp4")
@@ -60,9 +65,11 @@ def main():
     else:
         cfg = dict(subject=a.subject, mirror=a.mirror, model=a.model,
                    exo=None if a.exo == "none" else a.exo, paretic_strength=a.weak,
-                   controller=a.controller, terrain=a.terrain)
+                   controller=a.controller, terrain=a.terrain, rhythm=a.rhythm, init_noise=a.noise)
+        if a.rhythm == "matsuoka":
+            cfg["rhythm_kwargs"] = {"params": a.cpg_params if a.cpg_params.exists() else None}
         name = (f"s{a.subject:02d}_{'mirror' if a.mirror else 'patient'}_{a.model}_{a.controller}"
-                f"_w{a.weak:g}_exo-{a.exo}")
+                f"{'-matsuoka' if a.rhythm == 'matsuoka' else ''}_w{a.weak:g}_exo-{a.exo}")
     out = a.out or Path("logs") / name
     render_mode = "rgb_array" if a.video else ("human" if a.live else None)
     size = (1080, 1920) if a.hd else (720, 1280)

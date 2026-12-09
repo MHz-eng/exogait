@@ -15,6 +15,8 @@ The goal is a clean, tested Python implementation of the three-layer controller 
 
 ## Setup
 
+**No terminal needed:** open the folder in VS Code and press Run on the `run_*.py` scripts. See [HOW_TO_RUN.md](HOW_TO_RUN.md). The commands below do the same from a terminal.
+
 ```bash
 pip install -e '.[dev]'
 ```
@@ -75,7 +77,7 @@ Everything later phases build on, in one place.
 | Ankle exo peak torque | 50 Nm |
 
 **One environment** (`src/exogait/sim/env.py`, `ExoGaitEnv`) with switches:
-- `controller`: `rl` (reference + learned residual, used so far), `cpg` (rhythm generator only, no learning), `hybrid` (rhythm + learned residual). In Phase 1 the rhythm generator is a placeholder that replays the recorded gait (`control/rhythm.py`). Phase 2 swaps in the Matsuoka CPG behind the same interface, so nothing else changes.
+- `controller`: `rl` (reference + learned residual, used so far), `cpg` (rhythm generator only, no learning), `hybrid` (rhythm + learned residual). In Phase 1 the rhythm generator is a placeholder that replays the recorded gait (`control/rhythm.py`). Phase 2 adds `rhythm="matsuoka"`, the CPG walker (see below).
 - `terrain`: `flat` (more in later phases).
 - `model` (`stick`/`human`), `exo` (`none`/`off`/`pid`), `paretic_strength`.
 
@@ -85,6 +87,45 @@ Everything later phases build on, in one place.
 python experiments\rollout.py --subject 2 --video playback.mp4             # no training needed
 python experiments\plot_episode.py logs\s02_patient_stick_cpg_w1_exo-none\episode_0000.csv
 python experiments\rollout.py --run runs\s02_patient_seed0 --video walk.mp4  # a trained policy
+```
+
+## Phase 2: CPG-only walking controller
+
+**Run it:** open `run_phase2.py` and press Run. Outputs go to `logs\phase2\`.
+
+The controller (`src/exogait/control/cpg.py`) has five layers:
+
+1. **Matsuoka oscillator**: the dissertation's flexor/extensor neuron pair, same equations and constants as `controller_sim.m` (tau1 0.18 s, tau2 0.72 s, w_fe = beta = 2.5, s = 1).
+2. **Left/right coupling**: one pair per leg; same-type neurons inhibit each other across legs (w_lr = 0.5), so the legs always settle in anti-phase, from any start. tau1 and tau2 are scaled together to set the stride period.
+3. **Pattern formation**: flexor winning = swing. Across each flexor burst the swing targets blend from "early" (thigh forward, knee bent, ankle up) to "late" (straight knee, ready to land). Stance: knee slightly bent, push-off with the ankle late in stance.
+4. **Reflexes** (sensory feedback): foot placement (step further when moving fast or falling forward), torso posture through the stance hip, phase reset when the swing foot lands late in swing (the contact-driven version of the dissertation's sensory pulses), and a short pause if the swing ends with the foot still in the air.
+5. **Joint PID** at 1 kHz on top of the 50 Hz CPG. With `controller="cpg", rhythm="matsuoka"` the environment turns the human joint servos into torque motors and the CPG's own PID sets the torque.
+
+Parameters live in `results/cpg_params.json` (tuned by `run_tune_cpg.py` / `experiments/cpg_tune.py`). The tuner scores survival, speed (target 0.8 m/s), cost of transport, peak GRF, and how closely the measured stride matches the CPG period.
+
+**Results (subject 2 body, 68 kg, flat ground, 10 random starts of 20 s):**
+
+| Measure | Value |
+|---|---|
+| Episodes without a fall | 10 / 10 |
+| Speed | 1.02 m/s |
+| Stride time (CPG period 1.12 s) | 1.10 s, CV 1.7 %, cadence 109 steps/min |
+| Torso pitch RMS | 2.5 deg |
+| Cost of transport (positive mechanical work / m g d) | 1.01 |
+| Largest push survived (0.1 s on the torso) | forward 50 N, backward 400 N |
+| Period sweep (0.9 to 1.34 s) | walks at 0.90-1.12 s (0.88-1.02 m/s), falls at 1.23 s and above |
+
+**Findings worth reporting:**
+- With the dissertation's constants the oscillator's period is **2.36 s**, not the ~1.33 s (90 steps/min) the MATLAB comment assumed. The MATLAB code hid this by stepping the oscillator with dt = T_stride / n_samples. The Python version calibrates the period explicitly.
+- When foot contact could reset the CPG early in swing, the parameter search found a fast shuffle: 0.42 s strides with a 1.04 s CPG period, 0.18 m steps, and 3 body-weight impacts. Scoring the stride against the CPG period fixed this, so the oscillator really sets the rhythm.
+- A symmetric controller still gives 0-14 % step-length asymmetry from start to start, which is a useful noise floor for the asymmetry metrics.
+- Weak spots for later phases: forward pushes (50 N) and slow rhythms (period >= 1.23 s) make it fall. These are the gaps the RL and hybrid phases should close.
+- Adding an integral term to the joint PID (Ki 30 or 100) made no difference to survival and slightly raised energy use, so Ki = 0 by default (it is a PD in practice; the I term is there to switch on).
+
+```
+python experiments\cpg_eval.py                       # oscillator, walk, stability, speed/energy
+python experiments\cpg_tune.py --random 60 --generations 25
+python experiments\rollout.py --controller cpg --rhythm matsuoka --live
 ```
 
 ## Human body with an exoskeleton
@@ -122,7 +163,8 @@ src/exogait/
   control/            exo controllers: PID mirroring (pid.py); CPG and ZMP to come
   terrain/            terrain profiles (milestone 3)
 data/references/      reference gait JSON per subject (exported by experiments/export_references.py)
-experiments/          baseline.py, view_reference.py, train_biped.py, eval_biped.py
+experiments/          baseline.py, view_reference.py, train_biped.py, eval_biped.py, rollout.py, plot_episode.py
+run_*.py              click-to-run scripts with editable settings (see HOW_TO_RUN.md)
 tests/
 ```
 
