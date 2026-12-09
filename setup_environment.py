@@ -5,7 +5,7 @@ Run it once with any Python 3.10 or newer:
   - IDLE: right-click this file > Edit with IDLE > F5
   - or double-click it in File Explorer
   - or open it in VS Code and press ▶
-It takes a few minutes (torch is large). When it says DONE, open run_phase1.py and press Run.
+It takes a few minutes (torch is large). When it says DONE, open scripts\\run_phase1.py and press Run.
 Running it again is safe: it just updates the packages.
 """
 import os
@@ -48,7 +48,7 @@ def main():
     run([PY, "-m", "pip", "install", "--upgrade", "pip"])
     run([PY, "-m", "pip", "install", "-e", f".[{EXTRAS}]"])
     print(f"\nDONE. The environment is {PY}\n"
-          "Next: open run_phase1.py and press Run. (In VS Code, if the bottom-right corner doesn't\n"
+          "Next: open scripts\\run_phase1.py and press Run. (In VS Code, if the bottom-right corner doesn't\n"
           "show '.venv', press Ctrl+Shift+P > Python: Select Interpreter > pick the .venv one.)")
 
 

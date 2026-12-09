@@ -4,7 +4,7 @@
     python experiments/train_biped.py --subject 2 --mirror      # learn the symmetric target gait
     python experiments/train_biped.py --subject 2 --mirror --model human --weak 0.4 --exo pid
                                      # weak paretic leg, wearing the PID exoskeleton
-    tensorboard --logdir runs                                    # watch progress
+    tensorboard --logdir logs/phase3/runs                                    # watch progress
 
 Rough guide on a laptop CPU with 8 envs: about 1-2 M steps per hour. Expect stable
 walking after roughly 2-5 M steps for a mild patient (sID 2, FAC 4). Slow, severe
@@ -54,7 +54,7 @@ def main():
     if a.controller != "rl":
         tag += f"_{a.controller}"
     tag += f"_seed{a.seed}"
-    out = a.resume or Path("runs") / tag
+    out = a.resume or Path("logs/phase3/runs") / tag
     out.mkdir(parents=True, exist_ok=True)
     if not a.resume:
         (out / "config.json").write_text(json.dumps(env_kwargs, indent=2))
@@ -66,7 +66,7 @@ def main():
         model = PPO.load(out / "model.zip", env=env)
     else:
         env = VecNormalize(env, norm_obs=True, norm_reward=True, clip_obs=10.0)
-        model = PPO("MlpPolicy", env, seed=a.seed, verbose=1, tensorboard_log="runs",
+        model = PPO("MlpPolicy", env, seed=a.seed, verbose=1, tensorboard_log="logs/phase3/runs",
                     n_steps=2048, batch_size=512, n_epochs=10, gamma=0.99, gae_lambda=0.95,
                     learning_rate=3e-4, clip_range=0.2, ent_coef=0.0,
                     policy_kwargs=dict(net_arch=dict(pi=[256, 256], vf=[256, 256]), log_std_init=-1.0))

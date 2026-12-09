@@ -12,11 +12,11 @@ search finds fast shuffling gaits where foot contact resets the CPG long before 
 swing would end, so the period no longer matters. The GRF term avoids stamping.
 Stage 1 samples --random candidates uniformly in the ranges below. Stage 2 refines the
 best few by random perturbation for --generations rounds (a simple evolution strategy).
-The best parameters are written to --out (default results/cpg_params.json), which
+The best parameters are written to --out (default results/phase2/cpg_params.json), which
 run_phase2.py and the walking scripts load.
 
     python experiments/cpg_tune.py --random 120 --generations 10
-    python experiments/cpg_tune.py --start results/cpg_params.json --random 0 --generations 10
+    python experiments/cpg_tune.py --start results/phase2/cpg_params.json --random 0 --generations 10
 """
 from __future__ import annotations
 
@@ -110,7 +110,7 @@ def main():
     ap.add_argument("--seeds", type=int, default=3)
     ap.add_argument("--target-speed", type=float, default=0.8)
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
-    ap.add_argument("--out", type=Path, default=Path("results/cpg_params.json"))
+    ap.add_argument("--out", type=Path, default=Path("results/phase2/cpg_params.json"))
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
 

@@ -1,4 +1,4 @@
-"""Tune the CPG walker's parameters (Phase 2). The result is saved to results\\cpg_params.json,
+"""Tune the CPG walker's parameters (Phase 2). The result is saved to results\\phase2\\cpg_params.json,
 which run_phase2.py and run_walk_cpg.py use.
 
 Press Run (VS Code: the ▶ button top-right, IDLE: F5) or double-click this file.
@@ -14,8 +14,8 @@ TARGET_SPEED = 0.8      # m/s the search aims for
 RANDOM_CANDIDATES = 40  # stage 1: random parameter sets
 ROUNDS = 10             # stage 2: refinement rounds (24 candidates each)
 SEEDS = 4               # random starts per candidate (more = more robust, slower)
-START_FROM = "results/cpg_params.json"   # or None to start from the built-in defaults
-SAVE_TO = "results/cpg_params.json"      # e.g. "results/cpg_params_s05.json" to keep the old one
+START_FROM = "results/phase2/cpg_params.json"   # or None to start from the built-in defaults
+SAVE_TO = "results/phase2/cpg_params.json"      # e.g. "results/phase2/cpg_params_s05.json" to keep the old one
 # ----------------------------------------------------------------------
 
 

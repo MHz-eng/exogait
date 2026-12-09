@@ -7,7 +7,7 @@ from _runner import run_experiment, start, to_args
 
 # ---------------- settings: edit these, then press Run ----------------
 SUBJECT = 2             # patient 1-50
-PARAMS = "results/cpg_params.json"   # tuned CPG parameters
+PARAMS = "results/phase2/cpg_params.json"   # tuned CPG parameters
 EPISODES = 3
 SEED = 0
 LIVE = True             # True = watch in the MuJoCo viewer in real time
@@ -23,7 +23,7 @@ def main():
         Path(VIDEO).parent.mkdir(parents=True, exist_ok=True)
     run_experiment("rollout", to_args(subject=SUBJECT, controller="cpg", rhythm="matsuoka", cpg_params=PARAMS,
                                       episodes=EPISODES, seed=SEED, video=VIDEO, live=LIVE and not VIDEO,
-                                      camera=CAMERA, seconds=SECONDS, out=f"logs/cpg_walk_s{SUBJECT:02d}"))
+                                      camera=CAMERA, seconds=SECONDS, out=f"logs/phase2/walk_s{SUBJECT:02d}"))
 
 
 if __name__ == "__main__":

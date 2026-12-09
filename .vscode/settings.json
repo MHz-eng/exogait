@@ -2,7 +2,11 @@
     // Use the project's own environment (made by setup_environment.py) for the Run button.
     "python.defaultInterpreterPath": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
     "python.terminal.activateEnvironment": true,
+    // Lets VS Code find the exogait code and the shared script helper (no red squiggles).
+    "python.analysis.extraPaths": ["src", "experiments", "scripts", "scripts/tools"],
     "python.testing.pytestEnabled": true,
     "python.testing.pytestArgs": ["tests"],
-    "python.testing.unittestEnabled": false
+    "python.testing.unittestEnabled": false,
+    // Hide clutter in the Explorer panel.
+    "files.exclude": {"**/__pycache__": true, "**/*.egg-info": true, ".pytest_cache": true}
 }

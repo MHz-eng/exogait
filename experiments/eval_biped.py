@@ -1,7 +1,7 @@
 """Watch or record a trained biped, and report how well it imitates the patient.
 
-    python experiments/eval_biped.py runs/s02_patient_seed0              # viewer
-    python experiments/eval_biped.py runs/s02_patient_seed0 --video walk.mp4
+    python experiments/eval_biped.py logs/phase3/runs/s02_patient_seed0              # viewer
+    python experiments/eval_biped.py logs/phase3/runs/s02_patient_seed0 --video walk.mp4
 """
 from __future__ import annotations
 

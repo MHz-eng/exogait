@@ -6,8 +6,8 @@ Run run_simulation.py first so there is something to plot.
 from _runner import run_experiment, start
 
 # ---------------- settings: edit these, then press Run ----------------
-EPISODE_CSV = None      # None = the newest logs/*/episode_*.csv, or a path,
-                        # e.g. "logs/s02_patient_stick_cpg_w1_exo-none/episode_0000.csv"
+EPISODE_CSV = None      # None = the newest episode_*.csv anywhere in logs/, or a path,
+                        # e.g. "logs/phase1/s02_patient_stick_cpg_w1_exo-none/episode_0000.csv"
 OUT_PNG = None          # None = save next to the CSV
 OPEN_WHEN_DONE = True   # open the PNG in your image viewer
 # ----------------------------------------------------------------------

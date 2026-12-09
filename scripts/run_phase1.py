@@ -11,7 +11,7 @@ What it does, in order:
   6. Prints a results table (falls, distance, speed, step and GRF asymmetry, cost of transport).
   7. Optionally saves a video and/or opens the live viewer.
 
-Everything is saved in logs\phase1\ inside the project folder. A step that fails is reported
+Raw logs go to logs\\phase1\\; the results table and plots are also copied to results\\phase1\\. A step that fails is reported
 and the rest still run. The final lines say PASS or FAIL for each step.
 """
 from _runner import start
@@ -24,7 +24,7 @@ SETUPS = [              # each one is simulated, logged and plotted
     dict(name="stick_playback", model="stick", exo="none", weak=1.0, mirror=False),
     dict(name="human_weak40_exo_pid", model="human", exo="pid", weak=0.4, mirror=True),
 ]
-SAVE_VIDEO = False      # True = also save logs\phase1\<name>\video.mp4 for every set-up
+SAVE_VIDEO = False      # True = also save logs\\phase1\\<name>\\video.mp4 for every set-up
 OPEN_PLOTS = True       # open the PNGs when done
 WATCH_LIVE_AT_END = False  # True = open the MuJoCo viewer on the first set-up at the end
 # ----------------------------------------------------------------------
@@ -36,7 +36,7 @@ def main():
     import webbrowser
     from pathlib import Path
 
-    from _runner import ROOT, run_experiment, to_args
+    from _runner import ROOT, run_experiment, save_results, to_args
 
     results: list[tuple[str, bool, str]] = []
     out_root = ROOT / "logs" / "phase1"
@@ -130,10 +130,16 @@ def main():
                                weak=s["weak"], controller="cpg", episodes=1, live=True,
                                out=str(out_root / "live"))))
 
+    def keep():
+        dest = save_results("phase1", [out_root / "phase1_results.csv",
+                                         *[(p, f"{p.parent.name}_{p.name}") for p in pngs]])
+        print(f"copied the results table and plots to {dest}")
+    step("Save results", keep)
+
     print("\n" + "=" * 78 + "\nPHASE 1 SUMMARY\n" + "=" * 78)
     for title, ok, note in results:
         print(f"  {'PASS' if ok else 'FAIL'}  {title}" + (f"  ({note})" if note and not ok else ""))
-    print(f"\nOutputs: {out_root}")
+    print(f"\nRaw logs: {out_root}\nResults:  {ROOT / 'results' / 'phase1'}")
     all_ok = all(ok for _, ok, _ in results)
     print("\nPHASE 1 COMPLETE: everything passed." if all_ok else
           "\nPhase 1 finished with failures: scroll up to the first FAIL step for the error.")

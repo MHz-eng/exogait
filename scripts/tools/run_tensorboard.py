@@ -6,7 +6,7 @@ Leave it running while you look; stop it with the ■ button or Ctrl+C (or close
 from _runner import start
 
 # ---------------- settings: edit these, then press Run ----------------
-LOG_FOLDER = "runs"
+LOG_FOLDER = "logs/phase3/runs"
 PORT = 6006
 # ----------------------------------------------------------------------
 

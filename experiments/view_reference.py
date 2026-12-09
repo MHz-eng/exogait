@@ -60,8 +60,8 @@ def main():
         print(f"saved {a.video}")
         return
 
-    import mujoco.viewer
-    with mujoco.viewer.launch_passive(model, data) as v:
+    from mujoco import viewer as mj_viewer
+    with mj_viewer.launch_passive(model, data) as v:
         t0 = time.time()
         while v.is_running():
             pose(model, data, ref, (time.time() - t0) % duration, sites)

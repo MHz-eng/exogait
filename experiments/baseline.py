@@ -1,6 +1,6 @@
 """Milestone 1: baseline (uncontrolled) gait asymmetry for every subject.
 
-Writes results/baseline.csv with, per subject:
+Writes results/phase1/baseline.csv with, per subject:
 - clinical scores (FAC, POMA, TIS, TPS) and anthropometrics,
 - step asymmetry exactly as the MATLAB code computes it (hip-angle pendulum estimate),
 - step asymmetry measured from heel markers at initial contact,
@@ -49,7 +49,7 @@ def baseline_row(subject) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--subjects", type=int, nargs="*", help="default: all")
-    ap.add_argument("--out", type=Path, default=Path("results/baseline.csv"))
+    ap.add_argument("--out", type=Path, default=Path("results/phase1/baseline.csv"))
     args = ap.parse_args()
 
     rows = []

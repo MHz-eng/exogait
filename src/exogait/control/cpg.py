@@ -265,7 +265,7 @@ class MatsuokaNetwork:
 # ---------------------------------------------------------------------------
 @dataclass
 class CPGWalkParams:
-    """Everything that defines a CPG gait. Saved and loaded as JSON (results/cpg_params.json).
+    """Everything that defines a CPG gait. Saved and loaded as JSON (results/phase2/cpg_params.json).
 
     Angles in rad. Thigh angles are measured from vertical in the world (+ = forward),
     so they don't depend on how the torso leans.

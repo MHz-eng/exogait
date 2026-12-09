@@ -15,7 +15,7 @@ The goal is a clean, tested Python implementation of the three-layer controller 
 
 ## Setup
 
-**No terminal needed:** open the folder in VS Code and press Run on the `run_*.py` scripts. See [HOW_TO_RUN.md](HOW_TO_RUN.md). The commands below do the same from a terminal.
+**No terminal needed:** open the folder in VS Code and press Run on `scripts\\run_phase1.py`, `scripts\\run_phase2.py` and so on. See [HOW_TO_RUN.md](HOW_TO_RUN.md). The commands below do the same from a terminal.
 
 ```bash
 pip install -e '.[dev]'
@@ -28,7 +28,7 @@ Download `MAT_normalizedData_PostStrokeAdults_v27-02-23.mat` (2.9 GB) from the
 
 ```bash
 pytest                          # unit tests; dataset tests run if the .mat is present
-python experiments/baseline.py  # writes results/baseline.csv for all 50 subjects
+python experiments/baseline.py  # writes results/phase1/baseline.csv for all 50 subjects
 ```
 
 ## MuJoCo biped (imitation learning)
@@ -43,9 +43,9 @@ python -m venv .venv
 pip install -e ".[dev,sim]"
 pytest                                                    # includes an env smoke test
 python experiments/view_reference.py --subject 2          # 1. check the model and recorded gait look right
-python experiments/train_biped.py --subject 2             # 2. train (Ctrl+C saves; --resume runs/... continues)
-tensorboard --logdir runs                                 #    watch ep_rew_mean / ep_len_mean rise
-python experiments/eval_biped.py runs/s02_patient_seed0   # 3. watch it walk and get tracking RMSE per joint
+python experiments/train_biped.py --subject 2             # 2. train (Ctrl+C saves; --resume logs/phase3/runs/... continues)
+tensorboard --logdir logs/phase3/runs                                 #    watch ep_rew_mean / ep_len_mean rise
+python experiments/eval_biped.py logs/phase3/runs/s02_patient_seed0   # 3. watch it walk and get tracking RMSE per joint
 ```
 
 Choices worth knowing:
@@ -86,12 +86,12 @@ Everything later phases build on, in one place.
 ```
 python experiments\rollout.py --subject 2 --video playback.mp4             # no training needed
 python experiments\plot_episode.py logs\s02_patient_stick_cpg_w1_exo-none\episode_0000.csv
-python experiments\rollout.py --run runs\s02_patient_seed0 --video walk.mp4  # a trained policy
+python experiments\rollout.py --run logs\phase3\runs\s02_patient_seed0 --video walk.mp4  # a trained policy
 ```
 
 ## Phase 2: CPG-only walking controller
 
-**Run it:** open `run_phase2.py` and press Run. Outputs go to `logs\phase2\`.
+**Run it:** open `scripts\\run_phase2.py` and press Run. Outputs go to `logs\phase2\`.
 
 The controller (`src/exogait/control/cpg.py`) has five layers:
 
@@ -101,7 +101,7 @@ The controller (`src/exogait/control/cpg.py`) has five layers:
 4. **Reflexes** (sensory feedback): foot placement (step further when moving fast or falling forward), torso posture through the stance hip, phase reset when the swing foot lands late in swing (the contact-driven version of the dissertation's sensory pulses), and a short pause if the swing ends with the foot still in the air.
 5. **Joint PID** at 1 kHz on top of the 50 Hz CPG. With `controller="cpg", rhythm="matsuoka"` the environment turns the human joint servos into torque motors and the CPG's own PID sets the torque.
 
-Parameters live in `results/cpg_params.json` (tuned by `run_tune_cpg.py` / `experiments/cpg_tune.py`). The tuner scores survival, speed (target 0.8 m/s), cost of transport, peak GRF, and how closely the measured stride matches the CPG period.
+Parameters live in `results/phase2/cpg_params.json` (tuned by `scripts\\tools\\run_tune_cpg.py` / `experiments/cpg_tune.py`). The tuner scores survival, speed (target 0.8 m/s), cost of transport, peak GRF, and how closely the measured stride matches the CPG period.
 
 **Results (subject 2 body, 68 kg, flat ground, 10 random starts of 20 s):**
 
@@ -144,8 +144,8 @@ python experiments\rollout.py --controller cpg --rhythm matsuoka --live
 ```
 python experiments\train_biped.py --subject 2 --mirror --model human --weak 0.4 --exo off
 python experiments\train_biped.py --subject 2 --mirror --model human --weak 0.4 --exo pid
-python experiments\eval_biped.py runs\s02_mirror_human_w0.4_exo-off_seed0
-python experiments\eval_biped.py runs\s02_mirror_human_w0.4_exo-pid_seed0
+python experiments\eval_biped.py logs\phase3\runs\s02_mirror_human_w0.4_exo-off_seed0
+python experiments\eval_biped.py logs\phase3\runs\s02_mirror_human_w0.4_exo-pid_seed0
 ```
 
 Eval prints falls, measured step lengths and step asymmetry (from foot touchdowns), joint tracking error, and the exo's mean torque and positive work. `exo off` means the device is worn but unpowered, so both runs carry the same mass and only the assistance differs.

@@ -23,7 +23,7 @@ model       "stick" (7-link biped) or "human" (same skeleton, human-shaped,
 exo         None, "off" (worn, unpowered) or "pid" (PID mirroring exo).
             The exo runs its own controller; the policy plays the person.
 paretic_strength  scales the person's paretic-side torque limits (stroke weakness)
-rhythm_kwargs     passed to the rhythm generator, e.g. {"params": "results/cpg_params.json"}
+rhythm_kwargs     passed to the rhythm generator, e.g. {"params": "results/phase2/cpg_params.json"}
 
 push(force, duration) applies a horizontal push to the torso (stability tests).
 

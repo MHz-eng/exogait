@@ -6,11 +6,11 @@ With --run, a trained policy drives the person.
 
     python experiments/rollout.py --subject 2                          # playback, 3 episodes
     python experiments/rollout.py --subject 2 --model human --exo pid --weak 0.4 --mirror --video exo.mp4
-    python experiments/rollout.py --run runs/s02_patient_seed0 --video walk.mp4
+    python experiments/rollout.py --run logs/phase3/runs/s02_patient_seed0 --video walk.mp4
     python experiments/rollout.py --subject 2 --live                    # live viewer, wide tracking view
     python experiments/plot_episode.py logs/<name>/episode_0000.csv
 
-Logs go to logs/<name>/: episode_XXXX.csv (one row per 20 ms step) and summary.csv.
+Logs go to logs/phaseN/<name>/: episode_XXXX.csv (one row per 20 ms step) and summary.csv.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ def main():
     ap.add_argument("--terrain", choices=TERRAINS, default="flat")
     ap.add_argument("--rhythm", choices=["reference_playback", "matsuoka"], default="reference_playback",
                     help="with --controller cpg: recorded-gait playback (Phase 1) or the Matsuoka CPG (Phase 2)")
-    ap.add_argument("--cpg-params", type=Path, default=Path("results/cpg_params.json"),
+    ap.add_argument("--cpg-params", type=Path, default=Path("results/phase2/cpg_params.json"),
                     help="CPG parameter file for --rhythm matsuoka (built-in defaults if missing)")
     ap.add_argument("--noise", type=float, default=0.02, help="random joint-angle noise at the start (rad)")
     ap.add_argument("--episodes", type=int, default=3)
@@ -51,7 +51,7 @@ def main():
                     help="clip length in seconds (default: 3 episodes of 20 s). If the body falls, "
                          "it restarts and the clip keeps going until the time is up")
     ap.add_argument("--hd", action="store_true", help="1920x1080 video instead of 1280x720")
-    ap.add_argument("--out", type=Path, help="log folder (default logs/<name>)")
+    ap.add_argument("--out", type=Path, help="log folder (default logs/phaseN/<name>)")
     a = ap.parse_args()
 
     model = venv = None
@@ -70,7 +70,8 @@ def main():
             cfg["rhythm_kwargs"] = {"params": a.cpg_params if a.cpg_params.exists() else None}
         name = (f"s{a.subject:02d}_{'mirror' if a.mirror else 'patient'}_{a.model}_{a.controller}"
                 f"{'-matsuoka' if a.rhythm == 'matsuoka' else ''}_w{a.weak:g}_exo-{a.exo}")
-    out = a.out or Path("logs") / name
+    phase = "phase3" if a.run else ("phase2" if a.rhythm == "matsuoka" else "phase1")
+    out = a.out or Path("logs") / phase / name
     render_mode = "rgb_array" if a.video else ("human" if a.live else None)
     size = (1080, 1920) if a.hd else (720, 1280)
     sim_cfg = SimConfig(episode_seconds=a.seconds) if a.seconds else SimConfig()

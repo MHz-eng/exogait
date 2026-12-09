@@ -3,7 +3,7 @@ No training needed (with TRAINED_RUN = None the joints follow the recorded gait 
 
 Press Run (VS Code: the ▶ button top-right, IDLE: F5) or double-click this file.
 Same as: python experiments/rollout.py --subject 2 ...
-Logs go to logs/<name>/episode_XXXX.csv and summary.csv. Plot them with run_plot_episode.py.
+Logs go to logs/phaseN/<name>/episode_XXXX.csv and summary.csv. Plot them with run_plot_episode.py.
 """
 from _runner import run_experiment, start, to_args
 
@@ -24,7 +24,7 @@ CAMERA = "wide"         # "side", "wide" or "front3q" (front3q needs MODEL = "hu
 SECONDS = None          # None = EPISODES x 20 s, or a clip length in seconds
 HD = False              # True = 1920x1080 video
 
-TRAINED_RUN = None      # None = no policy, or a run folder, e.g. "runs/s02_patient_seed0"
+TRAINED_RUN = None      # None = no policy, or a run folder, e.g. "logs/phase3/runs/s02_patient_seed0"
                         # (then the settings above come from that run's config.json)
 # ----------------------------------------------------------------------
 

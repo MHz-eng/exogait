@@ -1,4 +1,4 @@
-"""Shared helper for the run_*.py scripts. You never need to open or run this file.
+"""Shared helper for the run_*.py scripts in scripts\\ and scripts\\tools\\. You never need to open or run this file.
 
 It lets every run_*.py script work when you press Run in VS Code or IDLE, or
 double-click it in File Explorer, with no terminal commands:
@@ -18,7 +18,8 @@ import sys
 import traceback
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent          # the exogait project folder
+SCRIPTS = Path(__file__).resolve().parent       # exogait\scripts
+ROOT = SCRIPTS.parent                           # the exogait project folder
 
 # The project's own environment, made by setup_environment.py (inside this folder).
 VENV_PYTHON = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -28,10 +29,10 @@ _CHILD_FLAG = "EXOGAIT_RUNNER_CHILD"
 
 
 def _setup_paths() -> None:
-    for p in (SRC, EXPERIMENTS, ROOT):
+    for p in (SRC, EXPERIMENTS, ROOT, SCRIPTS, SCRIPTS / "tools"):
         if str(p) not in sys.path:
             sys.path.insert(0, str(p))
-    os.chdir(ROOT)  # logs/, runs/, results/ and videos are always created inside the project
+    os.chdir(ROOT)  # logs\, results\ and videos are always created inside the project folder
 
 
 def in_project_venv() -> bool:
@@ -138,7 +139,7 @@ def start(script: str, body) -> None:
               f"  This Python: {sys.executable}\n  Expected:    {VENV_PYTHON}\n"
               "  If .venv doesn't exist yet, run setup_environment.py once.\n"
               "  In VS Code: Ctrl+Shift+P > 'Python: Select Interpreter' > pick the .venv one.\n"
-              "  Or run run_check_setup.py to see what's installed.")
+              "  Or run scripts\\tools\\run_check_setup.py to see what's installed.")
     except Exception:
         traceback.print_exc()
         print("\nThe script stopped with the error above.")
@@ -146,7 +147,20 @@ def start(script: str, body) -> None:
         _pause_if_needed()
 
 
+def save_results(phase: str, files) -> Path:
+    """Copy a phase's headline outputs (results table, plots) from logs\\<phase> to results\\<phase>.
+    logs\\ holds every raw episode and is rewritten on each run; results\\ keeps the summary."""
+    import shutil
+    dest = ROOT / "results" / phase
+    dest.mkdir(parents=True, exist_ok=True)
+    for f in files:  # a path, or (path, new file name)
+        f, name = (Path(f[0]), f[1]) if isinstance(f, tuple) else (Path(f), Path(f).name)
+        if f.exists():
+            shutil.copy2(f, dest / name)
+    return dest
+
+
 def newest(pattern: str, folder: Path) -> Path | None:
-    """Most recently modified file or folder matching pattern under folder, or None."""
-    hits = [p for p in folder.glob(pattern)] if folder.exists() else []
+    """Most recently modified file or folder matching pattern under folder (searched recursively), or None."""
+    hits = [p for p in folder.rglob(pattern)] if folder.exists() else []
     return max(hits, key=lambda p: p.stat().st_mtime) if hits else None

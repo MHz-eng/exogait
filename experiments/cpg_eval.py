@@ -1,8 +1,8 @@
 """Phase 2 tests of the CPG-only controller: oscillator, walking, stability, speed and energy.
 
-    python experiments/cpg_eval.py                       # everything, results in logs/phase2
+    python experiments/cpg_eval.py                       # everything, raw output in logs/phase2
     python experiments/cpg_eval.py --only oscillator walk
-    python experiments/cpg_eval.py --params results/cpg_params.json --seeds 10
+    python experiments/cpg_eval.py --params results/phase2/cpg_params.json --seeds 10
 
 Parts (--only picks some):
   oscillator  the dissertation's Matsuoka pair on its own (period, waveform), the coupled
@@ -304,7 +304,7 @@ def part_speed(params, out: Path, subject, seconds) -> dict:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--params", type=Path, default=Path("results/cpg_params.json"))
+    ap.add_argument("--params", type=Path, default=Path("results/phase2/cpg_params.json"))
     ap.add_argument("--subject", type=int, default=2)
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument("--seconds", type=float, default=20.0)

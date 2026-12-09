@@ -1,4 +1,4 @@
-"""Milestone 1: baseline gait asymmetry for every subject -> results/baseline.csv.
+"""Milestone 1: baseline gait asymmetry for every subject -> results/phase1/baseline.csv.
 Needs the 2.9 GB Figshare .mat in data/ (see README).
 
 Press Run (VS Code: the ▶ button top-right, IDLE: F5) or double-click this file.
@@ -7,7 +7,7 @@ from _runner import run_experiment, start, to_args
 
 # ---------------- settings: edit these, then press Run ----------------
 SUBJECTS = None         # None = all 50, or a list, e.g. [1, 2, 3, 4]
-OUT_CSV = "results/baseline.csv"
+OUT_CSV = "results/phase1/baseline.csv"
 # ----------------------------------------------------------------------
 
 

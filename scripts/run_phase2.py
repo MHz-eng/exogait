@@ -8,13 +8,13 @@ What it does, in order:
   3. Oscillator: the dissertation's Matsuoka oscillator on its own, the coupled left/right
      network (always settles in anti-phase), and the period calibration. -> oscillator.png
   4. (only if TUNE = True) searches for better CPG parameters and saves them to
-     results\\cpg_params.json. The tuned set is already included, so this is optional.
+     results\\phase2\\cpg_params.json. The tuned set is already included, so this is optional.
   5. Walk: EPISODES episodes of 20 s on flat ground from random starts, logged and plotted.
   6. Stability: survival, torso sway, stride variability, and a push test.
   7. Speed and energy: the stride period is varied; speed and cost of transport are measured.
   8. Results table, then PASS or FAIL for each step.
 
-Everything is saved in logs\\phase2\\ inside the project folder.
+Raw logs go to logs\\phase2\\; the results table and plots are also copied to results\\phase2\\.
 Pass criteria: no falls in any 20 s episode, average speed at least 0.5 m/s.
 """
 from _runner import start
@@ -32,7 +32,7 @@ OPEN_PLOTS = True        # open the PNGs when done
 WATCH_LIVE_AT_END = False  # True = open the MuJoCo viewer and watch it walk
 # ----------------------------------------------------------------------
 
-PARAMS = "results/cpg_params.json"
+PARAMS = "results/phase2/cpg_params.json"
 MIN_SPEED = 0.5
 
 
@@ -42,10 +42,12 @@ def main():
     import sys
     import webbrowser
 
-    from _runner import ROOT, run_experiment, to_args
+    from _runner import ROOT, run_experiment, save_results, to_args
 
     out = ROOT / "logs" / "phase2"
     out.mkdir(parents=True, exist_ok=True)
+    PLOTS = [out / "oscillator.png", out / "walk" / "cpg_timing.png", out / "walk" / "stick_figures.png",
+             out / "walk" / "episode_0000.png", out / "speed_energy.png"]
     results: list[tuple[str, bool, str]] = []
 
     def step(title, fn):
@@ -143,17 +145,21 @@ def main():
             subject=SUBJECT, controller="cpg", rhythm="matsuoka", cpg_params=PARAMS, episodes=1,
             live=True, out=str(out / "live"))))
 
+    def keep():
+        dest = save_results("phase2", [out / "phase2_results.txt", out / "phase2_results.json", *PLOTS])
+        print(f"copied the results table and plots to {dest}")
+    step("Save results", keep)
+
     print("\n" + "=" * 78 + "\nPHASE 2 SUMMARY\n" + "=" * 78)
     for title, ok, note in results:
         print(f"  {'PASS' if ok else 'FAIL'}  {title}" + (f"  ({note})" if note and not ok else ""))
-    print(f"\nOutputs: {out}")
+    print(f"\nRaw logs: {out}\nResults:  {ROOT / 'results' / 'phase2'}")
     all_ok = all(ok for _, ok, _ in results)
     print("\nPHASE 2 COMPLETE: the CPG walks on flat ground and every step passed." if all_ok else
           "\nPhase 2 finished with failures: scroll up to the first FAIL step for the error.")
 
     if OPEN_PLOTS:
-        for png in (out / "oscillator.png", out / "walk" / "cpg_timing.png", out / "walk" / "stick_figures.png",
-                    out / "walk" / "episode_0000.png", out / "speed_energy.png"):
+        for png in PLOTS:
             if png.exists():
                 os.startfile(png) if hasattr(os, "startfile") else webbrowser.open(png.resolve().as_uri())
     if not all_ok:
