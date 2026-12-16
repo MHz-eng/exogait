@@ -13,7 +13,8 @@ Layers, from the inside out
                        coupled by mutual inhibition between same-type neurons
                        (flexor P <-> flexor N, extensor P <-> extensor N, weight w_lr).
                        This coupling makes the legs settle into anti-phase (one swings
-                       while the other stands) from any starting state. The network is
+                       while the other stands) from any starting state. The two directions
+                       can differ (w_n_to_p, w_p_to_n) to model a weaker paretic side. The network is
                        calibrated so its period equals the chosen stride time: tau1 and
                        tau2 are scaled together, which keeps the waveform and changes
                        only the speed.
@@ -39,6 +40,13 @@ Layers, from the inside out
                                                        - tau_swing_hip
                          phase reset      if the swinging foot lands late in swing (after
                                           min_swing), that leg's stance starts on the CPG cycle.
+                                          reset_mode="both" (Phase 2 default) puts the whole
+                                          network on the cycle, so it re-imposes perfect
+                                          anti-phase at every step and w_lr has no effect on the
+                                          gait. reset_mode="leg" resets only the landing leg's
+                                          oscillator; the other leg keeps its own state and its
+                                          own phase, so the left/right coupling is what keeps
+                                          the legs in anti-phase (used by the coupling sweep).
                                           This is the contact-driven version of the
                                           dissertation's sensory pulses (s_feedback), which used
                                           ankle angle as a proxy for contact.
@@ -69,7 +77,7 @@ explicitly.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, astuple, dataclass, field, fields
 from pathlib import Path
 
 import numpy as np
@@ -139,10 +147,19 @@ class MatsuokaNetwork:
 
     State arrays u, v have shape (2 legs, 2 neurons [flexor, extensor]).
     """
+    N_X = 0   # interneuron states per leg
 
-    def __init__(self, p: MatsuokaParams | None = None, w_lr: float = 0.5, period: float | None = None):
+    def __init__(self, p: MatsuokaParams | None = None, w_lr: float = 0.5, period: float | None = None,
+                 w_n_to_p: float | None = None, w_p_to_n: float | None = None):
         self.base = p or MatsuokaParams()
         self.w_lr = w_lr
+        # inhibition each leg receives from the other: [onto P (from N), onto N (from P)]
+        self.w_into = np.array([w_lr if w_n_to_p is None else w_n_to_p,
+                                w_lr if w_p_to_n is None else w_p_to_n], float)
+        self.leg_idx = np.zeros(2, int)
+        self.x = np.zeros((2, self.N_X))       # interneuron states (none in this network)
+        self.feedback = np.zeros((2, 2))       # sensory input per leg [hip extension, load]
+        self.cycle_x: list[np.ndarray] = []
         self.tau1, self.tau2 = self.base.tau1, self.base.tau2
         self.scale = 1.0
         self.u = np.array([[0.5, -0.5], [-0.5, 0.5]])
@@ -169,7 +186,7 @@ class MatsuokaNetwork:
 
     def _euler(self, s_extra) -> None:
         p, y = self.base, self.y
-        inhibition = p.w_fe * y[:, ::-1] + self.w_lr * y[::-1, :]
+        inhibition = p.w_fe * y[:, ::-1] + self.w_into[:, None] * y[::-1, :]
         du = (-self.u - inhibition - p.beta * self.v + p.s + s_extra) / self.tau1
         dv = (y - self.v) / self.tau2
         self.u = self.u + H * du
@@ -181,6 +198,7 @@ class MatsuokaNetwork:
             self._euler(s_extra)
         if self.cycle:
             self.idx = (self.idx + n) % len(self.cycle)
+            self.leg_idx = (self.leg_idx + n) % len(self.cycle)
 
     # --- calibration and phase handling ------------------------------------------
     def _free_run(self, seconds: float) -> np.ndarray:
@@ -204,8 +222,13 @@ class MatsuokaNetwork:
     def natural_period(self) -> float:
         self.u = np.array([[0.5, -0.5], [-0.5, 0.5]])
         self.v = np.zeros((2, 2))
-        settle = max(15.0, 30 * self.tau2)
-        sig = self._free_run(settle)
+        self.x = np.zeros_like(self.x)
+        fb, self.feedback = self.feedback, np.zeros((2, 2))   # calibrate without sensory input
+        try:
+            settle = max(15.0, 30 * self.tau2)
+            sig = self._free_run(settle)
+        finally:
+            self.feedback = fb
         return measure_period(sig[len(sig) // 2:], H)
 
     def calibrate(self, period: float | None) -> None:
@@ -222,16 +245,19 @@ class MatsuokaNetwork:
                 self.tau2 *= k
         self.scale = self.tau1 / self.base.tau1
         self.natural_period()
+        fb, self.feedback = self.feedback, np.zeros((2, 2))
         self._to_next_burst()
-        cycle, prev = [], self.net[0]
+        cycle, cycle_x, prev = [], [], self.net[0]
         while True:
             cycle.append((self.u.copy(), self.v.copy()))
+            cycle_x.append(self.x.copy())
             self._euler(0.0)
             n = self.net[0]
             if len(cycle) > 10 and prev < 0 <= n:
                 break
             prev = n
-        self.cycle = cycle
+        self.feedback = fb
+        self.cycle, self.cycle_x = cycle, cycle_x
         self.period = len(cycle) * H
         nets = np.array([np.maximum(u[:, 0], 0) - np.maximum(u[:, 1], 0) for u, _ in cycle])
         self.dv_max = float(np.max(np.abs([v[0, 0] - v[0, 1] for _, v in cycle])))
@@ -242,22 +268,145 @@ class MatsuokaNetwork:
         n = len(cycle)
         self.swing_start = [int(np.argmax((nets[:, i] > 0) & (np.roll(nets[:, i], 1) <= 0))) for i in (0, 1)]
         self.swing_len = [int(np.sum(nets[:, i] > 0)) for i in (0, 1)]
+        # Each leg's own (u, v) along the cycle, normalised, to read a leg's phase from its state.
+        st = np.array([np.concatenate([u, v], axis=1) for u, v in cycle])   # (n, leg, 4)
+        self._st_scale = st.reshape(-1, 4).std(axis=0) + 1e-9
+        self._leg_states = st / self._st_scale
         self.reset_to_index(0)
 
-    def swing_progress(self, leg: int) -> float:
+    def leg_index(self, leg: int) -> int:
+        """Where on the cycle this leg's own oscillator is (nearest point of the limit cycle)."""
+        x = np.concatenate([self.u[leg], self.v[leg]]) / self._st_scale
+        return int(np.argmin(np.sum((self._leg_states[:, leg] - x) ** 2, axis=1)))
+
+    def update_leg_index(self) -> None:
+        self.leg_idx = np.array([self.leg_index(0), self.leg_index(1)])
+        self.idx = int(self.leg_idx[0])
+
+    def desync(self) -> float:
+        """Phase error between the legs in cycles: 0 = perfect anti-phase (as on the limit
+        cycle), +-0.5 = in phase. Positive = non-paretic leg ahead."""
+        n = len(self.cycle)
+        return float(((self.leg_idx[1] - self.leg_idx[0] + n / 2) % n - n / 2) / n)
+
+    def swing_progress(self, leg: int, per_leg: bool = False) -> float:
         """How far leg is through its flexor burst: 0 at toe-off, 1 at its nominal end."""
         n = len(self.cycle)
-        return ((self.idx - self.swing_start[leg]) % n) / self.swing_len[leg]
+        idx = self.leg_idx[leg] if per_leg else self.idx
+        return ((idx - self.swing_start[leg]) % n) / self.swing_len[leg]
 
     def reset_to_index(self, i: int) -> None:
         i %= len(self.cycle)
         u, v = self.cycle[i]
         self.u, self.v, self.idx = u.copy(), v.copy(), i
+        self.x = self.cycle_x[i].copy()
+        self.leg_idx = np.array([i, i])
+
+    def reset_leg_to_index(self, leg: int, i: int) -> None:
+        """Put one leg's oscillator at point i of the cycle; the other leg is left alone."""
+        i %= len(self.cycle)
+        u, v = self.cycle[i]
+        self.u[leg], self.v[leg] = u[leg].copy(), v[leg].copy()
+        self.x[leg] = self.cycle_x[i][leg]
+        self.leg_idx[leg] = i
+        if leg == 0:
+            self.idx = i
 
     @property
     def phase(self) -> float:
         """Gait phase in [0, 1), 0 = paretic initial contact (same convention as the reference)."""
         return ((self.idx - self.stance_start[0]) / len(self.cycle)) % 1.0
+
+
+# ---------------------------------------------------------------------------
+# 2b. biologically based left/right coupling: commissural interneuron pathways
+# ---------------------------------------------------------------------------
+@dataclass
+class CommissuralWeights:
+    """Crossed (commissural) pathways between the two legs' rhythm generators, after the
+    mouse spinal cord models of Danner et al. 2016 (J Physiol 594:6947), Danner et al. 2017
+    (eLife 6:e31050) and Rybak et al. 2024 (eLife 13:RP98841). Each pathway starts at one leg's
+    flexor (F) or extensor (E) half-centre and ends on the OTHER leg's flexor half-centre:
+
+        V0D   F -> (inhibitory CIN)                      -| other F   alternation
+        V0V   F -> (excitatory CIN V0V) -> (Ini)         -| other F   alternation, 2-neuron delay
+        V3    F -> (excitatory CIN)                      -> other F   synchronisation
+        V3E   E + hip feedback -> (V3) -> (InE)          -| other F   keeps the other leg in
+                                                                    swing / stance until this
+                                                                    leg's stance is far enough on
+
+    Sensory feedback (only while the foot is on the ground), as in Rybak et al. 2024 and
+    Ekeberg & Pearson 2005:
+        hip    SF-E1, hip-flexor stretch: how far the thigh is extended behind the body,
+               max(0, -thigh - hip_thr) (rad). Excites the same leg's F (starts swing) and
+               drives V3E (holds the other leg's F off).
+        load   SF-E2, Ib load: vertical ground force / body weight. Excites the same leg's E and
+               inhibits its F (a loaded leg cannot start swing).
+
+    gain_p / gain_n scale every crossed input arriving at the paretic / non-paretic side, and
+    fb_p scales the paretic leg's sensory feedback: hooks for modelling a stroke-affected side.
+    """
+    v0d: float = 0.3
+    v0v: float = 0.3
+    v3: float = 0.0
+    v3e: float = 0.0
+    gain_p: float = 1.0
+    gain_n: float = 1.0
+    g_hip: float = 0.0
+    hip_thr: float = 0.2
+    g_load: float = 0.0
+    fb_p: float = 1.0
+
+
+class CommissuralNetwork(MatsuokaNetwork):
+    """Two-level CPG with biologically based left/right coupling.
+
+    Each leg has its own rhythm generator (the dissertation's Matsuoka flexor/extensor
+    half-centres, mutual inhibition w_fe standing in for the InF/InE interneurons, adaptation
+    standing in for the slow NaP current of the Rybak models). The legs talk only through the
+    commissural interneurons in CommissuralWeights, which are first-order rate neurons with
+    the same fast time constant as the half-centres (tau1). Interneuron state x per leg
+    (the side the interneuron ends on): [V0V, Ini, InE].
+    """
+    N_X = 3
+
+    def __init__(self, p: MatsuokaParams | None = None, weights: CommissuralWeights | None = None,
+                 period: float | None = None):
+        self.cw = weights or CommissuralWeights()
+        self.gain = np.array([self.cw.gain_p, self.cw.gain_n])
+        super().__init__(p, w_lr=0.0, period=period)
+
+    def natural_period(self) -> float:
+        self.x = np.zeros((2, 3))
+        return super().natural_period()
+
+    def _euler(self, s_extra) -> None:
+        p, w, y = self.base, self.cw, self.y
+        yo = y[::-1]                                 # the other leg's [F, E]
+        sf1, sf2 = self.feedback[:, 0], self.feedback[:, 1]
+        x = self.x
+        # interneurons on side i, driven by the other leg (and its hip feedback for V3E)
+        dx = np.stack([yo[:, 0] - x[:, 0],                                  # V0V <- other F
+                       np.maximum(x[:, 0], 0) - x[:, 1],                    # Ini <- V0V
+                       yo[:, 1] + sf1[::-1] - x[:, 2]], axis=1) / self.tau1  # InE <- V3 <- other E, hip
+        crossed_f = (-w.v0d * yo[:, 0] - w.v0v * np.maximum(x[:, 1], 0) + w.v3 * yo[:, 0]
+                     - w.v3e * np.maximum(x[:, 2], 0)) * self.gain
+        inp = np.zeros((2, 2))
+        inp[:, 0] = crossed_f + w.g_hip * sf1 - w.g_load * sf2
+        inp[:, 1] = w.g_load * sf2
+        du = (-self.u - p.w_fe * y[:, ::-1] - p.beta * self.v + p.s + inp + s_extra) / self.tau1
+        dv = (y - self.v) / self.tau2
+        self.u = self.u + H * du
+        self.v = self.v + H * dv
+        self.x = x + H * dx
+
+    def set_feedback(self, hip_ext: np.ndarray, load: np.ndarray) -> None:
+        """Sensory input per leg [P, N]: hip extension (rad behind vertical) and load (body weights)."""
+        w = self.cw
+        sf1 = np.maximum(0.0, np.asarray(hip_ext, float) - w.hip_thr)
+        sf2 = np.clip(np.asarray(load, float), 0.0, 1.5)
+        scale = np.array([w.fb_p, 1.0])
+        self.feedback = np.stack([sf1 * scale, sf2 * scale], axis=1)
 
 
 # ---------------------------------------------------------------------------
@@ -277,6 +426,8 @@ class CPGWalkParams:
     beta: float = 2.5
     s: float = 1.0
     w_lr: float = 0.5          # left/right coupling (same-type neurons inhibit each other)
+    w_n_to_p: float | None = None  # optional asymmetric coupling: inhibition onto the paretic leg
+    w_p_to_n: float | None = None  # ...and onto the non-paretic leg (None = use w_lr)
     period: float = 1.0        # stride time (s)
     # pattern formation: swing targets blend from "early" to "late" across the flexor burst
     switch: float = 0.8        # swing progress (0-1) where early hands over to late
@@ -297,6 +448,22 @@ class CPGWalkParams:
     k_torso: float = 300.0     # torso posture stiffness on the stance hip (Nm/rad at 70 kg)
     d_torso: float = 30.0      # torso posture damping (Nm s/rad at 70 kg)
     phase_reset: bool = True   # touchdown starts that leg's stance on the CPG cycle
+    reset_mode: str = "both"   # "both": reset the whole network; "leg": only the landing leg
+    # left/right coupling design: "matsuoka" = same-type inhibition w_lr (Phase 2 baseline),
+    # "commissural" = V0D / V0V / V3 / V3E crossed pathways + hip and load feedback (see
+    # CommissuralWeights for what each weight does)
+    coupling: str = "matsuoka"
+    v0d: float = 0.3
+    v0v: float = 0.3
+    v3: float = 0.0
+    v3e: float = 0.0
+    gain_p: float = 1.0
+    gain_n: float = 1.0
+    g_hip: float = 0.0
+    hip_thr: float = 0.2
+    g_load: float = 0.0
+    fb_p: float = 1.0
+    drive_noise: float = 0.0   # sd of random tonic drive added to each leg's neurons (neural noise)
     min_swing: float = 0.8     # ...but only after this much of the swing (ignores toe scuffs)
     wait_touchdown: float = 0.2  # s the CPG may pause at the end of swing until the foot lands
     # joint PID, Nm/rad (Kp), Nm/(rad s) (Ki), Nm s/rad (Kd); scaled by body mass / 70 kg
@@ -373,8 +540,9 @@ class CPGWalker:
         self.ref = reference
         self.p = params or CPGWalkParams()
         p = self.p
-        self.net = MatsuokaNetwork(MatsuokaParams(p.tau1, p.tau2, p.w_fe, p.beta, p.s),
-                                   w_lr=p.w_lr, period=p.period)
+        self.net = make_network(p)
+        self.commissural = p.coupling == "commissural"
+        self.per_leg = p.reset_mode == "leg" or self.commissural
         self.swing = np.array([True, False])
         self.target = np.zeros(6)        # joint targets; hip entries are thigh angles from vertical
         self.blend_w = np.zeros(2)       # early -> late hand-over weight per leg
@@ -386,6 +554,7 @@ class CPGWalker:
     def reset(self, phase0: float = 0.0) -> None:
         self.net.reset_to_index(self.net.swing_start[0])   # start of the paretic swing
         self.swing = self.net.net > 0
+        self._kick = None
         self.n_resets = 0
         self.waited = 0.0
         self._pid = None
@@ -400,9 +569,18 @@ class CPGWalker:
     def phase(self) -> float:
         return self.net.phase
 
+    def kick(self, leg: int, cycles: float) -> None:
+        """Perturb the rhythm: move one leg's oscillator `cycles` of a cycle ahead (a phase
+        error between the legs that the coupling has to remove). Applied at the next command."""
+        self._kick = (leg, cycles)
+
+    def swing_progress(self, leg: int) -> float:
+        return self.net.swing_progress(leg, self.per_leg)
+
     def stance_progress(self, leg: int) -> float:
         n = len(self.net.cycle)
-        return ((self.net.idx - self.net.stance_start[leg]) % n) / (n - self.net.swing_len[leg])
+        idx = self.net.leg_idx[leg] if self.per_leg else self.net.idx
+        return ((idx - self.net.stance_start[leg]) % n) / (n - self.net.swing_len[leg])
 
     # --- 50 Hz -----------------------------------------------------------------------
     def command(self, env) -> np.ndarray:
@@ -416,19 +594,38 @@ class CPGWalker:
 
         # Touchdown wait: a swing leg that reaches the end of its burst in the air holds
         # the rhythm (up to wait_touchdown s) instead of being switched to stance mid-air.
-        hold = any(before[i] and not contact[i] and net.swing_progress(i) > 0.97 for i in (0, 1))
+        if self.commissural:
+            pitch = env.data.qpos[2]
+            thigh = np.array([env.data.qpos[3] - pitch, env.data.qpos[6] - pitch])  # + = forward
+            mg = env.mass * 9.81
+            load = np.array([env.foot_grf("P")[2], env.foot_grf("N")[2]]) / mg
+            net.set_feedback(np.where(contact, -thigh, 0.0), np.where(contact, load, 0.0))
+        if self._kick is not None:
+            leg, c = self._kick
+            self._kick = None
+            net.update_leg_index()
+            net.reset_leg_to_index(leg, net.leg_idx[leg] + int(round(c * len(net.cycle))))
+        hold = any(before[i] and not contact[i] and self.swing_progress(i) > 0.97 for i in (0, 1))
         if hold and self.waited < p.wait_touchdown:
             self.waited += env.dt
         else:
-            net.step(env.dt)
+            noise = 0.0
+            if p.drive_noise > 0:
+                noise = np.repeat(env.np_random.normal(0.0, p.drive_noise, 2)[:, None], 2, axis=1)
+            net.step(env.dt, noise)
             self.waited = 0.0 if not hold else self.waited
+        if self.per_leg:
+            net.update_leg_index()
         sw = net.net > 0
 
         # Phase reset at touchdown of the swing foot (late enough in swing).
         if p.phase_reset:
             for i in (0, 1):
-                if sw[i] and contact[i] and net.swing_progress(i) > p.min_swing:
-                    net.reset_to_index(net.stance_start[i])
+                if sw[i] and contact[i] and self.swing_progress(i) > p.min_swing:
+                    if self.per_leg:
+                        net.reset_leg_to_index(i, net.stance_start[i])
+                    else:
+                        net.reset_to_index(net.stance_start[i])
                     self.n_resets += 1
                     self.waited = 0.0
                     sw = net.net > 0
@@ -442,7 +639,7 @@ class CPGWalker:
         for i in (0, 1):
             a = 3 * i
             if sw[i]:
-                self.blend_w[i], tgt[a], tgt[a + 1], tgt[a + 2] = swing_targets(p, net.swing_progress(i))
+                self.blend_w[i], tgt[a], tgt[a + 1], tgt[a + 2] = swing_targets(p, self.swing_progress(i))
             else:
                 self.blend_w[i] = 0.0
                 tgt[a] = np.nan                                   # stance hip: torso reflex
@@ -492,6 +689,29 @@ class CPGWalker:
             for i in stance:
                 tau[3 * i] = on_torso / len(stance)
         return tau
+
+
+_NETWORK_CACHE: dict = {}
+
+
+def make_network(p: CPGWalkParams) -> MatsuokaNetwork:
+    """The rhythm generator for a parameter set: Phase 2 Matsuoka coupling or commissural.
+    Calibrating the period takes a few seconds, so calibrated networks are cached and copied."""
+    import copy
+    mp = MatsuokaParams(p.tau1, p.tau2, p.w_fe, p.beta, p.s)
+    if p.coupling == "commissural":
+        cw = CommissuralWeights(**{f.name: getattr(p, f.name) for f in fields(CommissuralWeights)})
+        key = ("commissural", astuple(mp), astuple(cw), p.period)
+        make = lambda: CommissuralNetwork(mp, cw, period=p.period)  # noqa: E731
+    else:
+        key = ("matsuoka", astuple(mp), p.w_lr, p.w_n_to_p, p.w_p_to_n, p.period)
+        make = lambda: MatsuokaNetwork(mp, w_lr=p.w_lr, period=p.period,  # noqa: E731
+                                       w_n_to_p=p.w_n_to_p, w_p_to_n=p.w_p_to_n)
+    if key not in _NETWORK_CACHE:
+        if len(_NETWORK_CACHE) > 64:
+            _NETWORK_CACHE.clear()
+        _NETWORK_CACHE[key] = make()
+    return copy.deepcopy(_NETWORK_CACHE[key])
 
 
 def matsuoka_walker(reference=None, params: CPGWalkParams | str | Path | None = None) -> CPGWalker:

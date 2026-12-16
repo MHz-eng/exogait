@@ -151,3 +151,70 @@ def test_push_changes_forward_speed():
         speeds.append(env.data.qvel[0])
     assert env._push_steps == 0
     assert speeds[1] > speeds[0] + 0.2    # 30 N s on ~68 kg is ~0.44 m/s
+
+
+# --- left/right coupling extension ------------------------------------------------------
+from exogait.control.cpg import CommissuralNetwork, CommissuralWeights, MatsuokaParams  # noqa: E402
+
+
+def _settle_corr(net, cycles=25):
+    net.reset_to_index(0)
+    net.u[1], net.v[1], net.x[1] = net.u[0] + 0.01, net.v[0].copy(), net.x[0].copy()   # start in phase
+    out = []
+    for _ in range(int(cycles * net.period / 0.02)):
+        net.step(0.02)
+        out.append(net.net.copy())
+    out = np.array(out[len(out) * 2 // 3:])
+    return np.corrcoef(out.T)[0, 1]
+
+
+def test_commissural_v0_pathways_make_the_legs_alternate():
+    net = CommissuralNetwork(MatsuokaParams(), CommissuralWeights(v0d=0.3, v0v=0.3), period=1.1)
+    assert net.period == pytest.approx(1.1, abs=0.01)
+    assert _settle_corr(net) < -0.5
+
+
+def test_commissural_v3_alone_makes_the_legs_move_together():
+    net = CommissuralNetwork(MatsuokaParams(), CommissuralWeights(v0d=0, v0v=0, v3=0.3), period=1.1)
+    assert _settle_corr(net) > 0.9
+
+
+def test_per_leg_reset_and_desync():
+    net = MatsuokaNetwork(w_lr=0.5, period=1.1)
+    net.reset_to_index(0)
+    net.update_leg_index()
+    assert abs(net.desync()) < 0.01
+    n = len(net.cycle)
+    net.reset_leg_to_index(1, n // 4)
+    net.update_leg_index()
+    assert net.desync() == pytest.approx(0.25, abs=0.02)
+    for _ in range(int(10 * 1.1 / 0.02)):     # the coupling pulls it back into anti-phase
+        net.step(0.02)
+    net.update_leg_index()
+    assert abs(net.desync()) < 0.05
+
+
+def test_asymmetric_coupling_weights():
+    net = MatsuokaNetwork(w_lr=0.5, period=1.1, w_n_to_p=0.2)
+    assert list(net.w_into) == [0.2, 0.5]
+    p = CPGWalkParams(coupling="commissural", gain_p=0.5, fb_p=0.5)
+    from exogait.control.cpg import make_network
+    cn = make_network(p)
+    assert isinstance(cn, CommissuralNetwork) and list(cn.gain) == [0.5, 1.0]
+    cn.set_feedback([0.5, 0.5], [1.0, 1.0])
+    assert cn.feedback[0, 1] == pytest.approx(0.5) and cn.feedback[1, 1] == pytest.approx(1.0)
+
+
+def test_commissural_walker_runs():
+    from exogait.sim.config import SimConfig
+    from exogait.sim.env import ExoGaitEnv
+    p = CPGWalkParams.load("results/phase2/cpg_params.json").replace(coupling="commissural")
+    env = ExoGaitEnv(subject=2, controller="cpg", rhythm="matsuoka", rhythm_kwargs={"params": p},
+                     config=SimConfig(episode_seconds=3.0))
+    env.reset(seed=0)
+    env.rhythm.kick(1, 0.25)
+    for _ in range(100):
+        _, _, term, trunc, _ = env.step(np.zeros(6))
+        if term or trunc:
+            break
+    assert env.rhythm.per_leg and env.rhythm.n_resets >= 0

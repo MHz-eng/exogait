@@ -40,11 +40,23 @@ left/right coupling, walks the robot for 5 x 20 s, does a push test and a speed/
 results table, then says PASS or FAIL for each step. Raw logs go to `logs\phase2\`, the table and plots to
 `results\phase2\`. Takes about 3-5 minutes. To watch it walk, open **`scripts\tools\run_walk_cpg.py`**.
 
+### Phase 2 extension: left/right coupling
+
+Open **`scripts\tools\run_cpg_coupling.py`** and press Run. It compares three ways of coupling the two
+legs' CPGs: the Phase 2 baseline (w_lr = 0.5), the same oscillator with w_lr tuned, and the biologically
+based commissural CPG (V0D / V0V / V3 crossed pathways between the legs plus hip and load feedback, after
+Danner et al. 2016/2017 and Rybak et al. 2024). It also sweeps w_lr, knocks out each pathway, and tries a
+weaker paretic side. Takes about 5-10 minutes with every step on (switch steps off at the top). Raw output
+goes to `logs\phase2\coupling\`, tables and figures to `results\phase2\coupling\`. The tuned walkers are
+`results\phase2\cpg_params_matsuoka_leg.json` and `results\phase2\cpg_params_commissural.json`. To watch
+one walk, set `PARAMS` in `run_walk_cpg.py` to that file. Set `RETUNE = True` to tune them again (30-60 min).
+
 ## The extra scripts in `scripts\tools\`
 
 | Script | What it does |
 |---|---|
 | `run_walk_cpg.py` | Watch the CPG walk in the MuJoCo viewer, or save a video. |
+| `run_cpg_coupling.py` | Left/right coupling study: baseline vs tuned w_lr vs commissural CPG (5-10 min). |
 | `run_tune_cpg.py` | Re-tunes the CPG parameters (20-40 min). A tuned set is already in `results\phase2\`. |
 | `run_check_setup.py` | Checks Python, the packages and the project files. |
 | `run_tests.py` | Runs all tests (same as `pytest`). |

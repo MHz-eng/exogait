@@ -11,3 +11,7 @@ logs/
 videos/
 .venv/
 MUJOCO_LOG.TXT
+!results/phase2/cpg_params_matsuoka_leg.json
+!results/phase2/cpg_params_commissural.json
+!results/phase2/coupling/
+!results/phase2/coupling/**
