@@ -8,9 +8,10 @@ exogait\                      <- open THIS folder in VS Code
   scripts\
     run_phase1.py             Phase 1: simulation foundation, all in one go
     run_phase2.py             Phase 2: CPG walking controller, all in one go
+    run_phase3.py             Phase 3: RL-only walking controller (PPO), all in one go
     tools\                    extra scripts (viewer, tuning, tests, training ...)
-  logs\phase1\ logs\phase2\   raw output of every run (rewritten each time)
-  results\phase1\ results\phase2\   results tables, plots, tuned CPG parameters
+  logs\phase1\ ... logs\phase3\        raw output of every run (rewritten each time)
+  results\phase1\ ... results\phase3\  results tables, plots, tuned CPG parameters, trained policy
   src\exogait\                the code (simulation, controllers)
   experiments\                the experiment programs the scripts call
   tests\                      automatic tests
@@ -19,7 +20,7 @@ exogait\                      <- open THIS folder in VS Code
   .venv\                      the project's Python (made by setup_environment.py)
 ```
 
-Later phases are added to this same folder as `scripts\run_phase3.py`, `logs\phase3\`, `results\phase3\` and so on.
+Later phases are added to this same folder as `scripts\run_phase4.py`, `logs\phase4\`, `results\phase4\` and so on.
 
 ## First time only: make the environment
 
@@ -51,19 +52,34 @@ goes to `logs\phase2\coupling\`, tables and figures to `results\phase2\coupling\
 `results\phase2\cpg_params_matsuoka_leg.json` and `results\phase2\cpg_params_commissural.json`. To watch
 one walk, set `PARAMS` in `run_walk_cpg.py` to that file. Set `RETUNE = True` to tune them again (30-60 min).
 
+## Phase 3: the RL-only walking controller
+
+Open **`scripts\run_phase3.py`** and press Run. A trained policy is already included
+(`results\phase3\policy\`), so by default it does not train: it runs the tests, shows the learning
+curve, walks the policy for 10 x 20 s from starts it never trained on, walks the Phase 2 CPG from the
+same starts with the same measurements, runs the same push test on both, prints a table of RL only
+next to CPG only, then says PASS or FAIL for each step. Takes about 3-5 minutes. Raw logs go to `logs\phase3\`, the table and plots to `results\phase3\`.
+
+To train your own policy, set `TRAIN = True` at the top. Training runs go to `logs\phase3\runs\`
+and the finished policy replaces the one in `results\phase3\policy\`. On a laptop CPU it takes
+roughly 30-60 minutes for the default 1.5 M steps (38 minutes on a 4-core cloud machine).
+You can stop it any time (■ button): what it has learned so far is saved and tested. Watch training live with `scripts\tools\run_tensorboard.py`, and watch the policy
+walk with **`scripts\tools\run_walk_rl.py`**.
+
 ## The extra scripts in `scripts\tools\`
 
 | Script | What it does |
 |---|---|
 | `run_walk_cpg.py` | Watch the CPG walk in the MuJoCo viewer, or save a video. |
 | `run_cpg_coupling.py` | Left/right coupling study: baseline vs tuned w_lr vs commissural CPG (5-10 min). |
+| `run_walk_rl.py` | Watch the Phase 3 RL-only policy walk in the MuJoCo viewer, or save a video. |
 | `run_tune_cpg.py` | Re-tunes the CPG parameters (20-40 min). A tuned set is already in `results\phase2\`. |
 | `run_check_setup.py` | Checks Python, the packages and the project files. |
 | `run_tests.py` | Runs all tests (same as `pytest`). |
 | `run_view_reference.py` | Plays a patient's recorded gait on the model (no physics). |
 | `run_simulation.py` | Physics simulation with logging to `logs\phaseN\`, live viewer or video. |
 | `run_plot_episode.py` | Plots the newest logged episode to a PNG and opens it. |
-| `run_train.py` | Trains a PPO policy (saved to `logs\phase3\runs\`; stopping early still saves). |
+| `run_train.py` | Trains the older imitation policy (copies the patient's gait; `CONTROLLER = "rl_only"` trains the Phase 3 one). Saved to `logs\phase3\runs\`. |
 | `run_tensorboard.py` | Opens TensorBoard in your browser to watch training. |
 | `run_evaluate.py` | Watches the newest trained policy walk and prints its scores. |
 | `run_baseline.py` | Milestone 1 baseline table (needs the 2.9 GB Figshare .mat). |

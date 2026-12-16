@@ -13,6 +13,9 @@ The goal is a clean, tested Python implementation of the three-layer controller 
 | 3. Matsuoka CPG and ZMP balance, CPG wired into the balance layer, terrain fix | planned |
 | 4. Per-subject gains, min-error threshold, 50-subject analysis, measured GRF | planned |
 
+Research roadmap (CPG x RL): Phase 1 simulation foundation **done**, Phase 2 CPG-only walker **done**,
+Phase 3 RL-only walker **flat ground done** (terrain next).
+
 ## Setup
 
 **No terminal needed:** open the folder in VS Code and press Run on `scripts\\run_phase1.py`, `scripts\\run_phase2.py` and so on. See [HOW_TO_RUN.md](HOW_TO_RUN.md). The commands below do the same from a terminal.
@@ -127,6 +130,55 @@ python experiments\cpg_eval.py                       # oscillator, walk, stabili
 python experiments\cpg_tune.py --random 60 --generations 25
 python experiments\rollout.py --controller cpg --rhythm matsuoka --live
 ```
+
+## Phase 3: RL-only walking controller
+
+**Run it:** open `scripts\\run_phase3.py` and press Run. Outputs go to `logs\phase3\` and `results\phase3\`.
+
+The controller is a PPO policy (Stable-Baselines3, 2 x 256 MLP) and nothing else: no recorded gait, no gait
+clock, no CPG. It is `ExoGaitEnv(controller="rl_only")` in `src/exogait/sim/env.py`.
+
+- **Observation (27):** torso height and pitch, 6 joint angles, 3 root velocities, 6 joint velocities, 2 foot
+  contacts, 2 foot timers (time on the ground or in the air), and the previous action.
+- **Action (6, continuous):** joint angle targets, `centre + scale x action` around a slight crouch, sent to the
+  same position servos (50 Hz policy, 1 kHz physics).
+- **Reward:** forward speed up to 1 m/s, alive, upright torso, minus mechanical power (about the cost of
+  transport), action changes and overspeed. Four terms define *walking* without saying how to move: a
+  touchdown pays only if the landing heel is in front of the other one and the foot was in the air for
+  more than 0.3 s; step lengths of the two legs should match; a foot on the ground for more than 1 s
+  costs; both feet in the air costs.
+- **Training:** 1.5 M steps (8.3 hours of simulated walking), 4 parallel environments, 38 min on 4 CPU cores.
+
+**Results (subject 2 body, flat ground, 10 starts of 20 s it never trained on; both controllers measured by
+the same code, `experiments/rl_eval.py`):**
+
+| Measure | CPG only (Phase 2) | RL only (Phase 3) |
+|---|---|---|
+| Episodes without a fall | 10 / 10 | 10 / 10 |
+| Speed | 1.02 m/s | 1.17 m/s |
+| Stride time / cadence | 1.04 s / 116 steps/min | 1.51 s / 80 steps/min |
+| Stride time variability (CV, from foot contacts) | 15.5 % | 0.6 % |
+| Torso pitch RMS | 2.5 deg | 1.5 deg |
+| Step length asymmetry | 8.0 % | 0.5 % |
+| Time with both feet in the air | 4.4 % | 0 % |
+| Peak vertical GRF | 3.1 body weights | 3.1 body weights |
+| Cost of transport (positive mechanical work / m g d) | 1.01 | 0.27 |
+| Largest push survived, 0.1 s forward / backward | 50 N / 400 N | 300 N / 400 N (test max) |
+
+**Findings worth reporting:**
+- The reward had to define walking. With speed + alive + upright only, PPO walked at 0.85 m/s leaning 24 deg
+  forward and dragging one leg. Adding air-time and long-stance terms gave a gallop (flight phases, one leg
+  always in front, 214 steps/min). Requiring the landing foot to be in front and penalising flight gave
+  alternating steps but a 50-70 % step asymmetry (a limp) on a symmetric body. A step-symmetry term fixed it.
+  So "RL-only" still carries designer knowledge, in the reward instead of in an oscillator.
+- The RL gait is very regular and cheap (CoT 0.27 vs 1.01) and survives 6 x the forward push of the CPG, which
+  was the CPG's weak spot. But it is not human-like: 80 steps/min (healthy about 100-120), long lunging steps
+  with the hip at its -40 deg extension limit, about 20 cm of vertical bounce, and the same 3 body-weight
+  heel-strike peaks as the CPG.
+- Stride variability measured from foot contacts is 15.5 % for the CPG (Phase 2 reported 1.7 % from the
+  oscillator's own swing onsets): its feet chatter on landing. The contact-based number is the fair one for
+  comparing the two controllers.
+- One training seed so far. Phase 6 needs several seeds for statistics.
 
 ## Human body with an exoskeleton
 

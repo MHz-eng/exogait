@@ -1,0 +1,17 @@
+  Measure                             CPG only (Phase 2)   RL only (Phase 3)
+  --------------------------------------------------------------------------
+  Episodes without a fall                        10 / 10             10 / 10
+  Walking speed (m/s)                               1.02                1.17
+  Stride time (s)                                   1.04                1.51
+  Stride time variability (CV %)                    15.5                 0.6
+  Cadence (steps/min)                                116                  80
+  Torso pitch RMS (deg)                              2.5                 1.5
+  Step length asymmetry (%)                          8.0                 0.5
+  Time with both feet in the air (%)                 4.4                 0.0
+  Peak vertical GRF (body weights)                  3.12                3.14
+  Cost of transport (mechanical)                    1.01                0.27
+  Largest forward push (N, 0.1 s)                     50                 300
+  Largest backward push (N, 0.1 s)                   400                 400
+
+  CPG column from: measured in this run with the same code and the same starts. Same body (subject 2), flat ground, 20 s episodes.
+  RL policy: 1,498,580 PPO steps, 38 min of training.

@@ -1,0 +1,9 @@
+{
+  "subject": 2,
+  "model": "stick",
+  "exo": null,
+  "paretic_strength": 1.0,
+  "controller": "rl_only",
+  "terrain": "flat",
+  "target_speed": 1.0
+}

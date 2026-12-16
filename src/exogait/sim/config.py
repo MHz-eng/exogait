@@ -59,7 +59,7 @@ FALL_HEIGHT_FRACTION = 0.6   # fall if hip height < 60 % of standing hip height
 FALL_PITCH_RAD = 0.8         # or torso pitch beyond ~46 deg
 
 TERRAINS = ("flat",)                       # more are added in later phases
-CONTROLLER_MODES = ("rl", "cpg", "hybrid")
+CONTROLLER_MODES = ("rl", "rl_only", "cpg", "hybrid")
 
 
 @dataclass(frozen=True)

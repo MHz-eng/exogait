@@ -16,7 +16,7 @@ SEED = 0
 MODEL = "stick"         # "stick" or "human"
 EXO = "none"            # "none", "off" (worn, unpowered) or "pid" (human model)
 WEAK = 1.0              # paretic-side strength, 1.0 = normal, 0.4 = 40 % (human model)
-CONTROLLER = "rl"       # "rl" (reference + learned residual) or "hybrid" (rhythm + residual)
+CONTROLLER = "rl"       # "rl" (reference + learned residual), "rl_only" (Phase 3, no reference) or "hybrid"
 TERRAIN = "flat"
 RESUME = None           # None = new run, or a run folder to continue, e.g. "logs/phase3/runs/s02_patient_seed0"
 # ----------------------------------------------------------------------

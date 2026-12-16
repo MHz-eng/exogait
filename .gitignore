@@ -6,6 +6,12 @@ results/**
 !results/*/
 !results/phase1/baseline.csv
 !results/phase2/cpg_params.json
+!results/phase3/policy/
+!results/phase3/policy/model.zip
+!results/phase3/policy/vecnormalize.pkl
+!results/phase3/policy/config.json
+!results/phase3/policy/monitor/
+!results/phase3/policy/monitor/*.csv
 runs/
 logs/
 videos/

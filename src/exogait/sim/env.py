@@ -7,8 +7,16 @@ are sent to the body's position servos and held for 20 physics steps.
 Switches
 --------
 controller  where the joint targets come from:
-    "rl"      reference gait at the current phase + policy residual (the setup
-              used so far; the policy action is 6 residuals in [-1, 1])
+    "rl"      reference gait at the current phase + policy residual (imitation
+              learning of the patient's gait; the action is 6 residuals in [-1, 1])
+    "rl_only" Phase 3: the policy alone. No reference gait, no gait clock, no CPG.
+              The action (6 values in [-1, 1]) is mapped straight to joint angle
+              targets around a standing pose (see RL_ONLY_* below), and the reward
+              asks only for walking forward at target_speed, staying upright and
+              using little energy. Observation (27): torso height offset, pitch,
+              6 joint angles, 3 root velocities, 6 joint velocities, 2 foot
+              contacts, 2 foot timers (time on the ground +, in the air -),
+              previous action (6).
     "cpg"     a rhythm generator alone; the policy action is ignored.
               rhythm="reference_playback": replay of the recorded gait (Phase 1).
               rhythm="matsuoka": the Phase 2 Matsuoka CPG walker
@@ -31,7 +39,27 @@ Observation (25): torso height offset from standing (rootz), torso pitch, 6
 joint angles, 3 root velocities, 6 joint velocities, sin/cos of gait phase, 6
 reference joint targets.
 
-Reward (max 1 per step):
+Reward with controller="rl_only" (Phase 3, see _reward_walk). No reference gait: only
+what walking should achieve, plus two step terms that rule out shuffling and dragging a leg.
+  1.0 * forward speed     min(vx, v_target) / v_target   (no bonus for going faster)
+  0.5 * alive             for every step without a fall
+  0.5 * torso upright     exp(-20 * pitch^2)
+  - 0.2 * effort          sum of positive joint power / (m g v_target)   (~cost of transport)
+  - 0.1 * smoothness      mean (action - previous action)^2
+  - 0.5 * speeding        max(0, vx - 1.5 v_target)
+  + 10 * step reward      at each touchdown where the landing heel ends up in front of the
+                          other heel: min(air time, 0.4 s) - 0.3 s, so steps with a real
+                          swing pay and shuffles cost; a touchdown behind the other foot
+                          (skipping, one leg always leading) costs 0.3
+  - 5 * step symmetry     at each such touchdown: |this step length - the other leg's last
+                          step length| (m). The body is symmetric, so its gait should be.
+  - 0.5 * long stance     per foot that has been on the ground for more than 1 s
+                          (a foot that never lifts, or standing still)
+  - 1.0 * flight          both feet in the air (that is running or hopping, not walking)
+The last four define walking (alternate legs, always one foot down) without saying
+how to move the joints or when to step.
+
+Reward with controller="rl" (imitation, max 1 per step):
   0.55 * pose tracking    exp(-2 * sum (q - q_ref)^2)
   0.05 * velocity track.  exp(-0.1 * sum (dq - dq_ref)^2)
   0.20 * walking speed    exp(-4 * (vx - v_ref)^2)
@@ -62,6 +90,13 @@ from .human import human_exo_xml
 from .reference import ReferenceGait, get_reference
 
 ACTION_SCALE = 0.5   # rad of residual at |action| = 1
+# controller="rl_only": joint target = RL_ONLY_CENTRE + RL_ONLY_SCALE * action (rad), order
+# P hip, knee, ankle, N hip, knee, ankle. Action 0 = a slightly crouched stand; +-1 covers
+# hip -57..57 deg, knee -6..74 deg (clipped at -5), ankle -34..34 deg: all of normal gait.
+RL_ONLY_CENTRE = np.array([0.0, 0.6, 0.0] * 2)
+RL_ONLY_SCALE = np.array([1.0, 0.7, 0.6] * 2)
+RL_ONLY_STAND = np.array([0.05, 0.15, -0.05] * 2)   # starting pose (rad)
+DEFAULT_TARGET_SPEED = 1.0   # m/s, the Phase 2 CPG walked at 1.02 m/s
 N_ROOT = 3           # rootx, rootz, rooty
 N_JOINTS = 6         # P hip, knee, ankle, N hip, knee, ankle (same order as the reference)
 G = 9.81
@@ -76,7 +111,7 @@ class ExoGaitEnv(gym.Env):
                  paretic_strength: float = 1.0, exo_kwargs: dict | None = None,
                  controller: str = "rl", terrain: str = "flat",
                  rhythm: str = "reference_playback", rhythm_kwargs: dict | None = None,
-                 config: SimConfig = DEFAULT,
+                 config: SimConfig = DEFAULT, target_speed: float = DEFAULT_TARGET_SPEED,
                  camera: str = "side", render_size: tuple[int, int] = (480, 640)):
         if controller not in CONTROLLER_MODES:
             raise ValueError(f"controller must be one of {CONTROLLER_MODES}")
@@ -100,6 +135,15 @@ class ExoGaitEnv(gym.Env):
 
         self.rhythm = RHYTHMS[rhythm](self.ref, **(rhythm_kwargs or {}))
         self.uses_rhythm = controller in ("cpg", "hybrid")
+        self.rl_only = controller == "rl_only"
+        if self.rl_only and (exo or model != "stick"):
+            raise NotImplementedError("rl_only is set up for the stick model without an exo for now")
+        self.target_speed = float(target_speed)
+        self._prev_action = np.zeros(N_JOINTS)
+        self._air = np.zeros(2)       # time each foot (P, N) has been in the air, s
+        self._stance = np.zeros(2)    # time each foot has been on the ground, s
+        self._was_down = np.ones(2, dtype=bool)
+        self._last_step = np.full(2, np.nan)   # last step length of each leg, m
         self.torque_mode = self.uses_rhythm and getattr(self.rhythm, "torque_control", False)
         if self.torque_mode and controller == "hybrid":
             raise NotImplementedError("hybrid control with the Matsuoka CPG arrives in Phase 4")
@@ -139,7 +183,7 @@ class ExoGaitEnv(gym.Env):
         self._heel = {leg: self.model.site(f"{leg}_heel").id for leg in ("P", "N")}
 
         self.action_space = spaces.Box(-1.0, 1.0, (N_JOINTS,), np.float32)
-        self.observation_space = spaces.Box(-np.inf, np.inf, (25,), np.float32)
+        self.observation_space = spaces.Box(-np.inf, np.inf, (27 if self.rl_only else 25,), np.float32)
         self._renderer = None
         self._viewer = None
         self.phase0 = 0.0
@@ -181,7 +225,18 @@ class ExoGaitEnv(gym.Env):
         self.rhythm.reset(self.phase0)
         self._push_steps = 0
         self.data.xfrc_applied[:] = 0.0
-        if self.uses_rhythm and hasattr(self.rhythm, "initial_pose"):
+        if self.rl_only:
+            # No reference: start from a stand with random joint noise and a random forward
+            # speed between 0 and the target, so the policy learns to start and to keep going.
+            noise = max(self.init_noise, 0.05)
+            self.data.qpos[N_ROOT:] = RL_ONLY_STAND + self.np_random.normal(0, noise, N_JOINTS)
+            self.data.qvel[N_ROOT:] = self.np_random.normal(0, noise, N_JOINTS)
+            self.data.qvel[0] = float(self.np_random.uniform(0.0, self.target_speed))
+            self._prev_action = (RL_ONLY_STAND - RL_ONLY_CENTRE) / RL_ONLY_SCALE
+            self._air[:], self._stance[:], self._was_down[:] = 0.0, 0.0, True
+            self._last_step[:] = np.nan
+            self.data.ctrl[:N_JOINTS] = np.clip(RL_ONLY_STAND, self._ctrl_lo, self._ctrl_hi)
+        elif self.uses_rhythm and hasattr(self.rhythm, "initial_pose"):
             # A CPG starts from its own state: put the body in the matching pose.
             q0, v0 = self.rhythm.initial_pose()
             self.data.qpos[N_ROOT:] = q0 + self.np_random.normal(0, self.init_noise, N_JOINTS)
@@ -208,6 +263,8 @@ class ExoGaitEnv(gym.Env):
     def joint_targets(self, action: np.ndarray, phase: float) -> np.ndarray:
         if self.controller_mode == "rl":
             return self.ref.at_phase(phase) + ACTION_SCALE * action
+        if self.rl_only:
+            return RL_ONLY_CENTRE + RL_ONLY_SCALE * action
         if self.torque_mode:
             return self.rhythm.command(self)
         base = self.rhythm.targets(phase, self.dt)
@@ -247,8 +304,12 @@ class ExoGaitEnv(gym.Env):
                 work_exo += float(np.clip(exo_force * dq[:3], 0, None).sum()) * h
         self.steps += 1
 
-        reward, terms = self._reward(action)
         terminated = self._fallen()
+        if self.rl_only:
+            reward, terms = self._reward_walk(action, work_human, terminated)
+        else:
+            reward, terms = self._reward(action)
+        self._prev_action = action.copy()
         truncated = self.steps >= self.max_steps
         grf = {leg: self.foot_grf(leg) for leg in ("P", "N")}
         info = {**terms, "x": float(self.data.qpos[0]), "dx": float(self.data.qpos[0] - x0),
@@ -293,6 +354,11 @@ class ExoGaitEnv(gym.Env):
     # --- internals ------------------------------------------------------------
     def _obs(self) -> np.ndarray:
         q, dq = self.data.qpos, self.data.qvel
+        if self.rl_only:
+            contacts = [float(self._foot_contact(leg)) for leg in ("P", "N")]
+            timers = np.clip(self._stance - self._air, -1.5, 1.5)   # + on the ground, - in the air
+            return np.concatenate([[q[1], q[2]], q[N_ROOT:], dq[:N_ROOT], dq[N_ROOT:],
+                                   contacts, timers, self._prev_action]).astype(np.float32)
         ph = 2 * np.pi * self.phase
         return np.concatenate([
             [q[1], q[2]], q[N_ROOT:], dq[:N_ROOT], dq[N_ROOT:],
@@ -310,6 +376,42 @@ class ExoGaitEnv(gym.Env):
         effort = 0.01 * float(np.sum(action ** 2))
         r = 0.55 * pose + 0.05 * vel + 0.20 * speed + 0.20 * upright - effort
         return float(r), {"r_pose": pose, "r_vel": vel, "r_speed": speed, "r_upright": upright,
+                          "joint_err_rad": q - q_ref, "q_ref": q_ref}
+
+    def _reward_walk(self, action, work_J, fell):
+        """Phase 3 reward: walk forward at target_speed, stay up and upright, save energy.
+        No reference gait and no gait timing: the policy has to find its own gait."""
+        vx, v_t = float(self.data.qvel[0]), self.target_speed
+        speed = min(vx, v_t) / v_t
+        alive = 0.0 if fell else 1.0
+        upright = float(np.exp(-20.0 * self.data.qpos[2] ** 2))
+        # Foot timing: reward steps with a real swing at touchdown, punish feet that never lift.
+        down = np.array([self._foot_contact(leg) for leg in ("P", "N")])
+        touchdown = down & ~self._was_down
+        heel = np.array([self.data.site_xpos[self._heel[leg]][0] for leg in ("P", "N")])
+        ahead = heel > heel[::-1]                    # this heel in front of the other heel
+        step_r = float(np.sum(touchdown * np.where(ahead, np.minimum(self._air, 0.4) - 0.3, -0.3)))
+        step_len = heel - heel[::-1]
+        asym = 0.0
+        for i in np.flatnonzero(touchdown & ahead):
+            if np.isfinite(self._last_step[1 - i]):
+                asym += abs(step_len[i] - self._last_step[1 - i])
+            self._last_step[i] = step_len[i]
+        flight = float(not down.any())
+        self._air = np.where(down, 0.0, self._air + self.dt)
+        self._stance = np.where(down, self._stance + self.dt, 0.0)
+        self._was_down = down
+        long_stance = float(np.sum(self._stance > 1.0))
+        power = work_J / self.dt                                  # positive mechanical power, W
+        effort = power / (self.mass * G * v_t)                    # instantaneous cost of transport
+        smooth = float(np.mean((action - self._prev_action) ** 2))
+        speeding = max(0.0, vx - 1.5 * v_t)
+        r = (1.0 * speed + 0.5 * alive + 0.5 * upright - 0.2 * effort - 0.1 * smooth - 0.5 * speeding
+             + 10.0 * step_r - 5.0 * asym - 0.5 * long_stance - 1.0 * flight)
+        q = self.data.qpos[N_ROOT:]
+        q_ref = self.ref.at_phase(self.phase)    # logged only, to compare with the patient's gait
+        return float(r), {"r_speed": speed, "r_alive": alive, "r_upright": upright, "r_effort": effort,
+                          "r_smooth": smooth, "r_step": step_r, "r_long_stance": long_stance, "r_flight": flight, "r_step_asym": asym, "r_pose": 0.0, "r_vel": 0.0,
                           "joint_err_rad": q - q_ref, "q_ref": q_ref}
 
     def _fallen(self) -> bool:
