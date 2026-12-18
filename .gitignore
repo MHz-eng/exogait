@@ -21,3 +21,5 @@ MUJOCO_LOG.TXT
 !results/phase2/cpg_params_commissural.json
 !results/phase2/coupling/
 !results/phase2/coupling/**
+!results/biomech/
+!results/biomech/**

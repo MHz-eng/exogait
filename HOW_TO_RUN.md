@@ -52,6 +52,14 @@ goes to `logs\phase2\coupling\`, tables and figures to `results\phase2\coupling\
 `results\phase2\cpg_params_matsuoka_leg.json` and `results\phase2\cpg_params_commissural.json`. To watch
 one walk, set `PARAMS` in `run_walk_cpg.py` to that file. Set `RETUNE = True` to tune them again (30-60 min).
 
+### Gait decisions from human biomechanics
+
+Open **`scripts\tools\run_biomech_analysis.py`** and press Run. It measures the 50 stroke subjects
+against healthy gait, then walks the CPG three ways (no knee yield, the current knee yield, and the
+biomechanics rules) and scores each against human walking at 1 kHz: flight, foot rebounds, double
+support, impact, knee at heel strike, push-off, CoM bounce. About 4 minutes. Table and figures go to
+`results\biomech\`; the reasoning is in `docs\biomech\README.md`.
+
 ## Phase 3: the RL-only walking controller
 
 Open **`scripts\run_phase3.py`** and press Run. A trained policy is already included
@@ -72,6 +80,7 @@ walk with **`scripts\tools\run_walk_rl.py`**.
 |---|---|
 | `run_walk_cpg.py` | Watch the CPG walk in the MuJoCo viewer, or save a video. |
 | `run_cpg_coupling.py` | Left/right coupling study: baseline vs tuned w_lr vs commissural CPG (5-10 min). |
+| `run_biomech_analysis.py` | Scores the CPG walker against human gait biomechanics and tests the biomechanics rules (4 min). |
 | `run_walk_rl.py` | Watch the Phase 3 RL-only policy walk in the MuJoCo viewer, or save a video. |
 | `run_tune_cpg.py` | Re-tunes the CPG parameters (20-40 min). A tuned set is already in `results\phase2\`. |
 | `run_check_setup.py` | Checks Python, the packages and the project files. |
