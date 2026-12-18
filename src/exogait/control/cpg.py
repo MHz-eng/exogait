@@ -464,6 +464,12 @@ class CPGWalkParams:
     g_load: float = 0.0
     fb_p: float = 1.0
     drive_noise: float = 0.0   # sd of random tonic drive added to each leg's neurons (neural noise)
+    # knee yield (loading response): when a stance foot carries more than yield_load body
+    # weights, the knee target flexes by yield_gain rad per extra body weight, then relaxes
+    # back with time constant yield_decay s. 0 = off (the Phase 2 gait).
+    yield_gain: float = 0.0
+    yield_load: float = 1.0
+    yield_decay: float = 0.15
     min_swing: float = 0.8     # ...but only after this much of the swing (ignores toe scuffs)
     wait_touchdown: float = 0.2  # s the CPG may pause at the end of swing until the foot lands
     # joint PID, Nm/rad (Kp), Nm/(rad s) (Ki), Nm s/rad (Kd); scaled by body mass / 70 kg
@@ -549,6 +555,7 @@ class CPGWalker:
         self.n_resets = 0
         self.waited = 0.0
         self._pid = None
+        self.knee_yield = np.zeros(2)
 
     # --- start of an episode ---------------------------------------------------------
     def reset(self, phase0: float = 0.0) -> None:
@@ -558,6 +565,7 @@ class CPGWalker:
         self.n_resets = 0
         self.waited = 0.0
         self._pid = None
+        self.knee_yield = np.zeros(2)
 
     def initial_pose(self) -> tuple[np.ndarray, float]:
         """Joint angles and forward speed that match the oscillator's starting state:
@@ -670,9 +678,11 @@ class CPGWalker:
         q, dq = d.qpos[3:9], d.qvel[3:9]
         pitch, dpitch = d.qpos[2], d.qvel[2]
         err = np.zeros(6)
+        if self.p.yield_gain > 0:
+            self._update_knee_yield(env)
         for i in (0, 1):
             a = 3 * i
-            err[a + 1] = self.target[a + 1] - q[a + 1]
+            err[a + 1] = self.target[a + 1] + self.knee_yield[i] - q[a + 1]
             err[a + 2] = self.target[a + 2] - q[a + 2]
             if self.swing[i]:   # thigh angle in the world = hip angle - torso pitch
                 err[a] = self.target[a] + self._placement(env, i) - (q[a] - pitch)
@@ -689,6 +699,21 @@ class CPGWalker:
             for i in stance:
                 tau[3 * i] = on_torso / len(stance)
         return tau
+
+
+    def _update_knee_yield(self, env) -> None:
+        """Loading-response reflex (1 kHz): a stance knee gives way in proportion to how much
+        the foot load exceeds yield_load body weights, like the eccentric quadriceps action
+        that flexes the human knee ~15 deg just after heel strike, then re-extends."""
+        p, h = self.p, env.model.opt.timestep
+        decay = np.exp(-h / max(1e-3, p.yield_decay))
+        mg = env.mass * 9.81
+        for i, leg in enumerate("PN"):
+            if self.swing[i]:
+                self.knee_yield[i] = 0.0
+                continue
+            excess = max(0.0, env.foot_grf(leg)[2] / mg - p.yield_load)
+            self.knee_yield[i] = max(self.knee_yield[i] * decay, p.yield_gain * excess)
 
 
 _NETWORK_CACHE: dict = {}
