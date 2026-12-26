@@ -34,4 +34,10 @@ class CPG3D:
 
 
 def cpg3d() -> CPG3D:
+    """The default: closest to healthy gait."""
     return CPG3D()
+
+
+def cpg3d_sturdy() -> CPG3D:
+    """The w_lr version: less human, far steadier on uneven ground and under pushes."""
+    return CPG3D(PARAMS.with_name("cpg3d_params_matsuoka.json"))

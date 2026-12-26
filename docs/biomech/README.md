@@ -42,6 +42,9 @@ See `results/biomech/table.md`. Short version:
 - Changing single push-off or landing parameters by hand made it fall: the posture fixes need a
   re-tune with these bands as objectives.
 
+Update 26 December: that re-tune is done, on a 3D body: `docs/phase2/METHODOLOGY_3D.md`. Two measures were
+corrected on the way: mean trunk lean was missing, and push-off is now read around toe-off only.
+
 ## Stroke dataset (50 subjects, paretic leg, `results/biomech/stroke_dataset.csv`)
 Knee at heel strike 20 +- 9 deg (healthy ~5), loading yield 3.8 +- 4 deg (healthy ~10-15; r = 0.66
 with speed), swing knee 56 +- 10 deg, thigh extension -7.6 +- 7 deg (healthy -10 to -20), push-off

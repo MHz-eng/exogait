@@ -13,7 +13,7 @@ The goal is a clean, tested Python implementation of the three-layer controller 
 | 3. Matsuoka CPG and ZMP balance, CPG wired into the balance layer, terrain fix | planned |
 | 4. Per-subject gains, min-error threshold, 50-subject analysis, measured GRF | planned |
 
-Research roadmap (CPG x RL): Phase 1 simulation foundation **done**, Phase 2 CPG-only walker **done**,
+Research roadmap (CPG x RL): Phase 1 simulation foundation **done**, Phase 2 CPG-only walker **done** (2D, then 3D with a human-like gait),
 Phase 3 RL-only walker **flat ground done** (terrain next).
 
 ## Setup
@@ -130,6 +130,25 @@ python experiments\cpg_eval.py                       # oscillator, walk, stabili
 python experiments\cpg_tune.py --random 60 --generations 25
 python experiments\rollout.py --controller cpg --rhythm matsuoka --live
 ```
+
+### The human-like walker in 3D (26 December, now the default)
+
+The 2D walker landed on a knee bent 46 deg, never pushed off and could not be tested sideways. The 3D walker
+(`src/exogait/sim/biped3d.py`, `src/exogait/control/cpg3d.py`) keeps the Matsuoka rhythm and adds human phases
+and sideways balance, tuned against 118 healthy adults from the project's dataset.
+
+| | 2D walker | 3D default | 3D sturdy |
+|---|---|---|---|
+| Healthy-gait bands met | 7 of 24 | 25 of 31 | 22 of 31 |
+| Knee at landing (healthy 0-10 deg) | 46 | 11 | 9 |
+| Cost of transport | 0.99 | 0.33 | 0.32 |
+| Falls with noise on the CPG drive | 6/6 | 0/6 | 0/6 |
+| Falls after a rhythm kick | 46/48 | 31/48 | 14/48 |
+| Falls after random pushes of 100-250 N | sideways impossible | 35/96 | 13/96 |
+
+Not reached: the ankle push-off (-4 deg, healthy -10 to -25). Neither version climbs slopes. Default =
+`results/phase2/cpg3d_params.json` (commissural coupling), sturdy = `cpg3d_params_matsuoka.json` (w_lr). Methods,
+reasons and all limits: [docs/phase2/METHODOLOGY_3D.md](docs/phase2/METHODOLOGY_3D.md).
 
 ## Phase 3: RL-only walking controller
 

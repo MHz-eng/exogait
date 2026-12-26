@@ -102,3 +102,63 @@ good peak cannot stand in for a movement.
 
 The general point: a search meets the measures it is given and pays with the ones it is not given. The band
 table is therefore read together with the figures and the raw logs.
+
+## 6. Body size
+
+The parameters are tuned on one patient (subject 2) and scaled to other bodies by dynamic similarity: at an
+equal Froude number, times and speeds go with the square root of leg length and distances with leg length
+(Hof 1996), torques with mass. On an earlier version this cut falls on the 50 patients' bodies from 15 to 7
+without tuning. Better than re-tuning per patient, because it is one rule instead of 50 parameter sets.
+
+## 7. Left/right coupling
+
+Both couplings of the December study were tuned with equal effort up to the push-off correction: `matsuoka`
+(w_lr, the dissertation's) and `commissural` (V0D, V0V, V3 pathways with hip and load feedback).
+
+- **Default: commissural.** At that point it met 26 of 30 bands against 22 for the best w_lr version, and it is the
+  anatomically grounded design.
+- **w_lr is sturdier** and is kept in `results/phase2/cpg3d_params_matsuoka.json` (table below).
+- Only the commissural walker was tuned again after the push-off correction. The final table therefore
+  compares two walkers, not the couplings as such.
+- **For Phase 4 the w_lr version is the better starting point**: it is far steadier on uneven ground and under
+  pushes, at the price of a less human ankle and trunk.
+
+## 8. Results (subject 2, starts the tuner never saw)
+
+| | 2D walker | 3D default (commissural) | 3D sturdy (w_lr) |
+|---|---|---|---|
+| Healthy-gait bands met | 7 of 24 | 25 of 31 | 22 of 31 |
+| Knee at landing (healthy 0-10 deg) | 46 | 11.4 | 9.2 |
+| Cost of transport | 0.99 | 0.33 | 0.32 |
+| Speed (m/s) | 1.03 | 1.00 | 0.96 |
+| Falls, 10 plain walks | 0 | 0 | 0 |
+| Falls, noise on the drive | 6/6 | 0/6 | 0/6 |
+| Falls, rhythm kick at a random moment | 46/48 | 31/48 | 14/48 |
+| Falls, random pushes 100 / 150 / 200 / 250 N, any direction (24 each) | cannot be pushed sideways | 2 / 5 / 10 / 18 | 0 / 3 / 4 / 6 |
+| Falls on the 50 patients' bodies | not tested | 15 | 2 |
+| Ankle at push-off (healthy -10 to -25 deg) | +10.0 | -4.4 | +4.6 |
+| Trunk lean (healthy -4.3 to 6.9 deg) | 0.1 | 6.4 | 8.1 |
+| Courses completed of 10, medium / hard: side slope | not tested | 7 / 3 | 10 / 10 |
+| ... uneven ground | not tested | 9 / 2 | 10 / 10 |
+| ... obstacles | not tested | 5 / 0 | 8 / 0 |
+| ... slope | not tested | 0 / 0 | 1 / 0 |
+| Largest push forward / backward, no fall in 6 | 400 / 400 N | 250 / 150 N | 400 / 325 N |
+
+Tables, curves and ablation: `results/phase2/human/`. Notes on reading them:
+- The six kicks of the older test all come at 10.0 s and rise or fall together; the random-moment test is
+  the reliable one. The same holds for "largest push survived", which depends on single walks.
+- The ablation says what the walker cannot do without: sideways foot placement and its speed term, abductor
+  support, ankle roll, heading control and knee yield (4 of 4 falls each). Pre-swing and the touchdown reset
+  can be switched off without a fall in this version, so they are not needed for level walking.
+
+## 9. What it does not reach
+
+- **Ankle push-off.** The ankle reaches -4 deg, healthy is -10 to -25. Switching the push-off off costs speed
+  (1.00 to 0.81 m/s) but leaves this angle unchanged, so the plantarflexion comes from early swing, about
+  10 % of the stride after toe-off, and not from the push. Stronger push-off settings made it fall.
+- Narrow misses: knee at landing 11.4 (0-10 deg), its yield peaks too early (5 against 8-20 % of the stride),
+  peak load 1.34 (1.0-1.3 BW), load on the leading leg at toe-off 0.72 (0.8-1.3 BW), speed 1.00 (at the edge).
+- Pushes forward and backward: weaker than the 2D walker, which cannot fall sideways.
+- Slopes: tuned on level ground only, it completes 0 of 10 gentle slopes. This is what Phase 4 is for.
+- Body: rigid trunk, no toe joint, no human or exoskeleton body in 3D yet, no stroke weakness. The missing toe
+  joint may be one reason for the weak push-off; that was not tested.
