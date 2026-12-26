@@ -12,6 +12,9 @@ Parts (--only picks some):
   push        largest push survived (0.1 s on the trunk, 3 starts x 2 moments in the stride):
               forward, backward, and to each side
   ablation    what each part is for: the 3D walker with one part switched off, not re-tuned
+  disturb     falls after 96 random pushes (100-250 N, any direction, any moment) and 48 quarter-cycle
+              rhythm kicks at random moments. Needs many walks: the same kick can be harmless or fatal
+              depending on where in the stride it lands
   bodies      the same parameters on the body sizes of all 50 patients, one walk each -> bodies.csv
 Everything also goes to results.json.
 """
@@ -265,6 +268,28 @@ def part_ablation(pool, a, out: Path) -> dict:
     return res
 
 
+def part_disturb(pool, a, out: Path) -> dict:
+    rng, sizes = np.random.default_rng(8), (100, 150, 200, 250)
+    jobs = []
+    for i in range(96):
+        angle, f = 2 * np.pi * (i + rng.random()) / 96, sizes[i % 4]
+        jobs.append(dict(walker="new", test=f"push {f} N", seed=8000 + i, seconds=9.0,
+                         push=(4 + rng.uniform(0, 1.2), f * np.cos(angle), f * np.sin(angle))))
+    for i in range(48):
+        for w in ("new", "old"):
+            jobs.append(dict(walker=w, test="rhythm kick", seed=8200 + i, seconds=12.0,
+                             kick_at=4 + rng.uniform(0, 1.2)))
+    rs = pool.map(_run, [dict(j, params=str(a.params)) for j in jobs], chunksize=2)
+    res = {}
+    for r in rs:
+        c = res.setdefault(r["job"]["walker"], {}).setdefault(r["job"]["test"], {"falls": 0, "walks": 0})
+        c["falls"] += int(r["fell"])
+        c["walks"] += 1
+    for w, tests in res.items():
+        print(f"{w}: falls " + ", ".join(f"{t} {c['falls']}/{c['walks']}" for t, c in tests.items()))
+    return res
+
+
 def part_bodies(pool, a, out: Path) -> dict:
     """Same controller, other patients: only the body's height, leg length and mass change."""
     from exogait.sim.env import ExoGaitEnv
@@ -287,7 +312,7 @@ def part_bodies(pool, a, out: Path) -> dict:
 def main(argv=None):
     ap = argparse.ArgumentParser()
     parts = {"bands": part_bands, "robustness": part_robustness, "push": part_push, "ablation": part_ablation,
-             "bodies": part_bodies}
+             "disturb": part_disturb, "bodies": part_bodies}
     ap.add_argument("--params", type=Path, default=NEW)
     ap.add_argument("--seeds", type=int, default=10)
     ap.add_argument("--only", nargs="*", choices=list(parts))

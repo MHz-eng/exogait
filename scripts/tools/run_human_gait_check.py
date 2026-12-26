@@ -15,7 +15,7 @@ from _runner import run_experiment, start, to_args
 # ---------------- settings: edit these, then press Run ----------------
 PARAMS = "results/phase2/cpg3d_params.json"
 SEEDS = 10              # walks per walker in part 1 (20 s each)
-PARTS = ["bands", "robustness", "push", "ablation"]
+PARTS = ["bands", "robustness", "push", "ablation", "disturb", "bodies"]
 OPEN_PLOTS = True
 # ----------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ def main():
     run_experiment("cpg_human_eval", to_args(params=PARAMS, seeds=SEEDS, out=str(out)) + ["--only", *PARTS])
     pngs = [out / n for n in ("curves.png", "footprints.png")]
     dest = save_results("phase2/human", [f for f in pngs + [out / n for n in (
-        "table.md", "metrics.csv", "ablation.md", "results.json")] if f.exists()])
+        "table.md", "metrics.csv", "ablation.md", "bodies.csv", "results.json")] if f.exists()])
     print(f"\ncopied the tables and figures to {dest}")
     if OPEN_PLOTS:
         for png in pngs:

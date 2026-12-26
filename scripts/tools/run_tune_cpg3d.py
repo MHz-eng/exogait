@@ -10,7 +10,7 @@ from _runner import run_experiment, start, to_args
 
 # ---------------- settings: edit these, then press Run ----------------
 SUBJECT = 2             # patient 1-50 (body size and mass)
-COUPLING = "matsuoka"   # left/right coupling: "matsuoka" (w_lr) or "commissural"
+COUPLING = "commissural"   # left/right coupling: "commissural" or "matsuoka" (w_lr)
 START_FROM = "results/phase2/cpg3d_params.json"   # or None to search from scratch
 RANDOM_CANDIDATES = 0   # random search first (use 1200 when START_FROM = None)
 GENERATIONS = 200       # CMA-ES rounds of 24 candidates
