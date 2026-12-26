@@ -30,14 +30,31 @@ model       "stick" (7-link biped) or "human" (same skeleton, human-shaped,
             can wear the exoskeleton)
 exo         None, "off" (worn, unpowered) or "pid" (PID mirroring exo).
             The exo runs its own controller; the policy plays the person.
+dims        2 (default): the planar 7-link body of Phases 1-3.
+            3: the same body free in space, with hip abduction, hip rotation and ankle
+            inversion added per leg (12 actuators; sim/biped3d.py explains the choices).
+            Works with model="stick" and controller "cpg" or "rl_only".
 paretic_strength  scales the person's paretic-side torque limits (stroke weakness)
 rhythm_kwargs     passed to the rhythm generator, e.g. {"params": "results/phase2/cpg_params.json"}
 
-push(force, duration) applies a horizontal push to the torso (stability tests).
+push(force, duration, lateral=0) applies a horizontal push to the torso (stability tests);
+lateral is the sideways part (+ towards +y, the paretic side), 3D only.
+
+Where things are in qpos/qvel (use these, not numbers: 2D and 3D differ):
+    env.ix     {"x", "z", "pitch"} and in 3D also {"y", "yaw", "roll"}
+    env.qj     index of every actuated joint, in actuator order: P hip, knee, ankle, N hip, knee,
+               ankle, and in 3D P hip_abd, hip_rot, ankle_inv, N hip_abd, hip_rot, ankle_inv
+    env.n_act  number of actuated joints (6 or 12)
+env.ground_height(x, y) is the floor height (0 here; terrains override it), env.heading_error()
+the yaw angle away from straight ahead.
 
 Observation (25): torso height offset from standing (rootz), torso pitch, 6
 joint angles, 3 root velocities, 6 joint velocities, sin/cos of gait phase, 6
 reference joint targets.
+
+With controller="rl_only" and dims=3 the observation (50) is: height offset, pitch, roll, yaw,
+12 joint angles, 6 root velocities (x, z, pitch, y, yaw, roll), 12 joint velocities, 2 contacts,
+2 foot timers and the 12 previous actions. The reward is the 2D one (nothing sideways yet).
 
 Reward with controller="rl_only" (Phase 3, see _reward_walk). No reference gait: only
 what walking should achieve, plus two step terms that rule out shuffling and dragging a leg.
@@ -66,7 +83,7 @@ Reward with controller="rl" (imitation, max 1 per step):
   0.20 * torso upright    exp(-10 * pitch^2)
   - 0.01 * |action|^2
 
-Episodes end on a fall (hip below 60 % of standing height, |pitch| > 0.8 rad,
+Episodes end on a fall (hip below 60 % of standing height, |pitch| > 0.8 rad, |roll| > 0.8 rad in 3D,
 or the torso touching the floor) or after 20 s.
 
 Per-step info (used by the logger): joint angles and velocities, human and exo
@@ -84,8 +101,9 @@ from gymnasium import spaces
 from ..control.pid import CONTROLLERS
 from ..control.rhythm import RHYTHMS
 from .biped import biped_xml, standing_height
+from .biped3d import biped3d_xml
 from .config import (CONTROLLER_MODES, DEFAULT, EXO_PEAK_TORQUE, FALL_HEIGHT_FRACTION,
-                     FALL_PITCH_RAD, TERRAINS, SimConfig)
+                     FALL_PITCH_RAD, FALL_ROLL_RAD, TERRAINS, SimConfig)
 from .human import human_exo_xml
 from .reference import ReferenceGait, get_reference
 
@@ -96,6 +114,9 @@ ACTION_SCALE = 0.5   # rad of residual at |action| = 1
 RL_ONLY_CENTRE = np.array([0.0, 0.6, 0.0] * 2)
 RL_ONLY_SCALE = np.array([1.0, 0.7, 0.6] * 2)
 RL_ONLY_STAND = np.array([0.05, 0.15, -0.05] * 2)   # starting pose (rad)
+# The 3D body's extra joints (hip_abd, hip_rot, ankle_inv per leg) in rl_only mode: centre 0,
+# +-1 covers +-23 deg of abduction, +-20 deg of rotation and +-20 deg of inversion.
+RL_ONLY_SCALE_3D = np.array([0.4, 0.35, 0.35] * 2)
 DEFAULT_TARGET_SPEED = 1.0   # m/s, the Phase 2 CPG walked at 1.02 m/s
 N_ROOT = 3           # rootx, rootz, rooty
 N_JOINTS = 6         # P hip, knee, ankle, N hip, knee, ankle (same order as the reference)
@@ -112,26 +133,45 @@ class ExoGaitEnv(gym.Env):
                  controller: str = "rl", terrain: str = "flat",
                  rhythm: str = "reference_playback", rhythm_kwargs: dict | None = None,
                  config: SimConfig = DEFAULT, target_speed: float = DEFAULT_TARGET_SPEED,
-                 camera: str = "side", render_size: tuple[int, int] = (480, 640)):
+                 dims: int = 2, camera: str = "side", render_size: tuple[int, int] = (480, 640)):
         if controller not in CONTROLLER_MODES:
             raise ValueError(f"controller must be one of {CONTROLLER_MODES}")
         if terrain not in TERRAINS:
             raise NotImplementedError(f"terrain '{terrain}' arrives in a later phase; use {TERRAINS}")
         if model == "stick" and (exo or paretic_strength != 1.0):
             raise ValueError("The exoskeleton and weakness options need model='human'.")
+        if dims not in (2, 3):
+            raise ValueError("dims must be 2 or 3")
+        if dims == 3 and (model != "stick" or controller != "rl_only"):
+            raise NotImplementedError("dims=3 works with model='stick' and controller='rl_only' for now; "
+                                      "the 3D CPG walker is being added")
         self.ref = reference or get_reference(subject, mirror=mirror)
         if self.ref.body is None:
             raise ValueError("Reference has no body model; re-export the references.")
 
-        self.cfg = config
+        self.cfg, self.dims = config, dims
         self.controller_mode, self.terrain, self.model_name = controller, terrain, model
-        if model == "human":
+        if dims == 3:
+            xml = biped3d_xml(self.ref.body, timestep=config.timestep)
+        elif model == "human":
             xml = human_exo_xml(self.ref.body, exo=exo is not None,
                                 paretic_strength=paretic_strength, timestep=config.timestep)
         else:
             xml = biped_xml(self.ref.body, timestep=config.timestep)
         self.model = mujoco.MjModel.from_xml_string(xml)
         self.data = mujoco.MjData(self.model)
+        adr = lambda j: int(self.model.joint(j).qposadr[0])   # every joint has 1 DOF: same index in qvel
+        self.ix = {"x": adr("rootx"), "z": adr("rootz"), "pitch": adr("rooty")}
+        if dims == 3:
+            self.ix.update(y=adr("rooty_pos"), yaw=adr("rootyaw"), roll=adr("rootroll"))
+        joints = [f"{s}_{j}" for s in ("P", "N") for j in ("hip", "knee", "ankle")]
+        if dims == 3:
+            joints += [f"{s}_{j}" for s in ("P", "N") for j in ("hip_abd", "hip_rot", "ankle_inv")]
+        self.joint_names = tuple(joints)
+        self.qj = np.array([adr(j) for j in joints])
+        self.qs = self.qj[:N_JOINTS]                   # the 6 sagittal joints
+        self.root_ix = np.array(list(self.ix.values()))
+        self.n_act = len(joints)
 
         self.rhythm = RHYTHMS[rhythm](self.ref, **(rhythm_kwargs or {}))
         self.uses_rhythm = controller in ("cpg", "hybrid")
@@ -139,7 +179,11 @@ class ExoGaitEnv(gym.Env):
         if self.rl_only and (exo or model != "stick"):
             raise NotImplementedError("rl_only is set up for the stick model without an exo for now")
         self.target_speed = float(target_speed)
-        self._prev_action = np.zeros(N_JOINTS)
+        self._prev_action = np.zeros(self.n_act)
+        extra = self.n_act - N_JOINTS
+        self._rl_centre = np.concatenate([RL_ONLY_CENTRE, np.zeros(extra)])
+        self._rl_scale = np.concatenate([RL_ONLY_SCALE, RL_ONLY_SCALE_3D[:extra]])
+        self._rl_stand = np.concatenate([RL_ONLY_STAND, np.zeros(extra)])
         self._air = np.zeros(2)       # time each foot (P, N) has been in the air, s
         self._stance = np.zeros(2)    # time each foot has been on the ground, s
         self._was_down = np.ones(2, dtype=bool)
@@ -165,29 +209,27 @@ class ExoGaitEnv(gym.Env):
         if self.torque_mode:
             # Turn the human position servos into torque motors (force = ctrl, within the
             # same torque limits), so the CPG's own joint PID sets the torque.
-            for i in range(N_JOINTS):
+            for i in range(self.n_act):
                 self.model.actuator_gainprm[i, :] = 0.0
                 self.model.actuator_gainprm[i, 0] = 1.0
                 self.model.actuator_biasprm[i, :] = 0.0
                 self.model.actuator_ctrlrange[i] = self.model.actuator_forcerange[i]
-        self._ctrl_lo = self.model.actuator_ctrlrange[:N_JOINTS, 0].copy()   # human actuators only
-        self._ctrl_hi = self.model.actuator_ctrlrange[:N_JOINTS, 1].copy()
+        self._ctrl_lo = self.model.actuator_ctrlrange[:self.n_act, 0].copy()   # human actuators only
+        self._ctrl_hi = self.model.actuator_ctrlrange[:self.n_act, 1].copy()
         self._torso_body = self.model.body("torso").id
         self._foot_body = {leg: self.model.body(f"{leg}_foot").id for leg in ("P", "N")}
         self._push = np.zeros(3)
         self._push_steps = 0
         self._sites = [self.model.site(f"{s}_{p}").id for s in ("P", "N") for p in ("heel", "toe")]
-        self._floor = self.model.geom("floor").id
-        self._torso_geom = self.model.geom("torso").id
-        self._foot_geom = {leg: self.model.geom(f"{leg}_foot").id for leg in ("P", "N")}
-        self._heel = {leg: self.model.site(f"{leg}_heel").id for leg in ("P", "N")}
+        self._find_contact_geoms()
 
-        self.action_space = spaces.Box(-1.0, 1.0, (N_JOINTS,), np.float32)
-        self.observation_space = spaces.Box(-np.inf, np.inf, (27 if self.rl_only else 25,), np.float32)
+        self.action_space = spaces.Box(-1.0, 1.0, (self.n_act,), np.float32)
+        self.observation_space = spaces.Box(-np.inf, np.inf, ((3 * self.n_act + 2 * len(self.ix) + 2 if dims == 3 else 27) if self.rl_only else 25,), np.float32)
         self._renderer = None
         self._viewer = None
         self.phase0 = 0.0
         self.steps = 0
+        self.substep_hook = None      # called as hook(env) after every 1 kHz physics step (measurement)
 
     # --- gait phase and state ------------------------------------------------
     @property
@@ -197,16 +239,26 @@ class ExoGaitEnv(gym.Env):
             return self.rhythm.phase
         return (self.phase0 + self.data.time / self.ref.stride_time) % 1.0
 
-    def push(self, force: float, duration: float = 0.1) -> None:
-        """Horizontal push on the torso (N, + forward) for `duration` seconds."""
-        self._push = np.array([force, 0.0, 0.0])
+    def push(self, force: float, duration: float = 0.1, lateral: float = 0.0) -> None:
+        """Horizontal push on the torso (N, + forward; lateral + towards +y) for `duration` seconds."""
+        self._push = np.array([force, lateral if self.dims == 3 else 0.0, 0.0])
         self._push_steps = int(round(duration / self.model.opt.timestep))
 
     @property
     def torso_height(self) -> float:
-        """Hip height above the floor. rootz (qpos[1]) is a slide joint, so it is an
-        offset from the torso's starting height h0, not an absolute height."""
-        return float(self.h0 + self.data.qpos[1])
+        """Hip height above the ground under it. rootz is a slide joint, so it is an offset
+        from the torso's starting height h0, not an absolute height."""
+        q = self.data.qpos
+        y = q[self.ix["y"]] if self.dims == 3 else 0.0
+        return float(self.h0 + q[self.ix["z"]] - self.ground_height(q[self.ix["x"]], y))
+
+    def ground_height(self, x: float, y: float = 0.0) -> float:
+        """Floor height at (x, y). Flat ground here; terrains override it."""
+        return 0.0
+
+    def heading_error(self) -> float:
+        """Yaw away from straight ahead (rad, + left); 0 in 2D."""
+        return float(self.data.qpos[self.ix["yaw"]]) if self.dims == 3 else 0.0
 
     def exo_target(self, phase: float) -> np.ndarray:
         """Paretic hip, knee, ankle targets (rad) for the exo controller."""
@@ -229,20 +281,22 @@ class ExoGaitEnv(gym.Env):
             # No reference: start from a stand with random joint noise and a random forward
             # speed between 0 and the target, so the policy learns to start and to keep going.
             noise = max(self.init_noise, 0.05)
-            self.data.qpos[N_ROOT:] = RL_ONLY_STAND + self.np_random.normal(0, noise, N_JOINTS)
-            self.data.qvel[N_ROOT:] = self.np_random.normal(0, noise, N_JOINTS)
+            self.data.qpos[self.qj] = self._rl_stand + self.np_random.normal(0, noise, self.n_act)
+            self.data.qvel[self.qj] = self.np_random.normal(0, noise, self.n_act)
             self.data.qvel[0] = float(self.np_random.uniform(0.0, self.target_speed))
-            self._prev_action = (RL_ONLY_STAND - RL_ONLY_CENTRE) / RL_ONLY_SCALE
+            self._prev_action = (self._rl_stand - self._rl_centre) / self._rl_scale
             self._air[:], self._stance[:], self._was_down[:] = 0.0, 0.0, True
             self._last_step[:] = np.nan
-            self.data.ctrl[:N_JOINTS] = np.clip(RL_ONLY_STAND, self._ctrl_lo, self._ctrl_hi)
+            self.data.ctrl[:self.n_act] = np.clip(self._rl_stand, self._ctrl_lo, self._ctrl_hi)
         elif self.uses_rhythm and hasattr(self.rhythm, "initial_pose"):
             # A CPG starts from its own state: put the body in the matching pose.
             q0, v0 = self.rhythm.initial_pose()
-            self.data.qpos[N_ROOT:] = q0 + self.np_random.normal(0, self.init_noise, N_JOINTS)
-            self.data.qvel[N_ROOT:] = self.np_random.normal(0, self.init_noise, N_JOINTS)
+            self.data.qpos[self.qj] = q0 + self.np_random.normal(0, self.init_noise, self.n_act)
+            self.data.qvel[self.qj] = self.np_random.normal(0, self.init_noise, self.n_act)
             self.data.qvel[0] = v0
-            self.data.ctrl[:N_JOINTS] = 0.0
+            if self.dims == 3:      # sideways speed of a body swaying from the pushing-off leg to the other
+                self.data.qvel[self.ix["y"]] = self.rhythm.initial_sway()
+            self.data.ctrl[:self.n_act] = 0.0
         else:
             q_ref = self.ref.at_phase(self.phase0)
             dq_ref = self.ref.velocity_at_phase(self.phase0)
@@ -255,7 +309,7 @@ class ExoGaitEnv(gym.Env):
         # Drop the body so the lowest foot point just touches the floor.
         mujoco.mj_forward(self.model, self.data)
         lowest = min(self.data.site_xpos[s][2] for s in self._sites)
-        self.data.qpos[1] -= lowest - 0.002
+        self.data.qpos[self.ix["z"]] -= lowest - 0.002
         mujoco.mj_forward(self.model, self.data)
         self.steps = 0
         return self._obs(), {}
@@ -264,7 +318,7 @@ class ExoGaitEnv(gym.Env):
         if self.controller_mode == "rl":
             return self.ref.at_phase(phase) + ACTION_SCALE * action
         if self.rl_only:
-            return RL_ONLY_CENTRE + RL_ONLY_SCALE * action
+            return self._rl_centre + self._rl_scale * action
         if self.torque_mode:
             return self.rhythm.command(self)
         base = self.rhythm.targets(phase, self.dt)
@@ -277,7 +331,7 @@ class ExoGaitEnv(gym.Env):
         phase_next = (self.phase0 + (self.data.time + self.dt) / self.ref.stride_time) % 1.0
         target = self.joint_targets(action, phase_next)
         if not self.torque_mode:
-            self.data.ctrl[:N_JOINTS] = np.clip(target, self._ctrl_lo, self._ctrl_hi)
+            self.data.ctrl[:self.n_act] = np.clip(target, self._ctrl_lo, self._ctrl_hi)
         exo_tau = np.zeros(3)
         if self.exo_controller is not None:
             # Exo torque is computed at the control rate and held between updates.
@@ -290,15 +344,17 @@ class ExoGaitEnv(gym.Env):
         work_human = work_exo = 0.0
         for _ in range(self.frame_skip):
             if self.torque_mode:   # the CPG's joint PID runs at the physics rate
-                self.data.ctrl[:N_JOINTS] = np.clip(self.rhythm.torques(self), self._ctrl_lo, self._ctrl_hi)
+                self.data.ctrl[:self.n_act] = np.clip(self.rhythm.torques(self), self._ctrl_lo, self._ctrl_hi)
             if self._push_steps > 0:
                 self.data.xfrc_applied[self._torso_body, :3] = self._push
                 self._push_steps -= 1
             else:
                 self.data.xfrc_applied[self._torso_body, :3] = 0.0
             mujoco.mj_step(self.model, self.data)
-            dq = self.data.qvel[N_ROOT:]
-            work_human += float(np.clip(self.data.actuator_force[:N_JOINTS] * dq, 0, None).sum()) * h
+            if self.substep_hook is not None:
+                self.substep_hook(self)
+            dq = self.data.qvel[self.qj]
+            work_human += float(np.clip(self.data.actuator_force[:self.n_act] * dq, 0, None).sum()) * h
             if self.exo_controller is not None:
                 exo_force = self.data.actuator_force[N_JOINTS:N_JOINTS + 3]
                 work_exo += float(np.clip(exo_force * dq[:3], 0, None).sum()) * h
@@ -306,7 +362,8 @@ class ExoGaitEnv(gym.Env):
 
         terminated = self._fallen()
         if self.rl_only:
-            reward, terms = self._reward_walk(action, work_human, terminated)
+            walk_reward = self._reward3 if self.dims == 3 else self._reward_walk
+            reward, terms = walk_reward(action, work_human, terminated)
         else:
             reward, terms = self._reward(action)
         self._prev_action = action.copy()
@@ -314,9 +371,9 @@ class ExoGaitEnv(gym.Env):
         grf = {leg: self.foot_grf(leg) for leg in ("P", "N")}
         info = {**terms, "x": float(self.data.qpos[0]), "dx": float(self.data.qpos[0] - x0),
                 "t": float(self.data.time), "phase": self.phase,
-                "q": self.data.qpos[N_ROOT:].copy(), "dq": self.data.qvel[N_ROOT:].copy(),
-                "q_target": np.asarray(target, dtype=float),
-                "root": self.data.qpos[:N_ROOT].copy(), "root_vel": self.data.qvel[:N_ROOT].copy(),
+                "q": self.data.qpos[self.qs], "dq": self.data.qvel[self.qs],
+                "q_target": np.asarray(target, dtype=float)[:N_JOINTS],
+                "root": self.data.qpos[self.root_ix[:N_ROOT]], "root_vel": self.data.qvel[self.root_ix[:N_ROOT]],
                 "torso_height": self.torso_height,
                 "P_contact": bool(grf["P"][2] > 1e-6), "N_contact": bool(grf["N"][2] > 1e-6),
                 "grf_P": grf["P"], "grf_N": grf["N"],
@@ -327,6 +384,15 @@ class ExoGaitEnv(gym.Env):
                 "exo_power": exo_tau * self.data.qvel[N_ROOT:N_ROOT + 3],
                 "work_human_J": work_human, "work_exo_J": work_exo,
                 "fell": bool(terminated), "mass_kg": self.mass}
+        if self.dims == 3:
+            n = N_JOINTS
+            info.update(y=float(self.data.qpos[self.ix["y"]]), roll=float(self.data.qpos[self.ix["roll"]]),
+                        yaw=float(self.data.qpos[self.ix["yaw"]]), vy=float(self.data.qvel[self.ix["y"]]),
+                        q_lat=self.data.qpos[self.qj[n:]], dq_lat=self.data.qvel[self.qj[n:]],
+                        q_lat_target=np.asarray(target, dtype=float)[n:],
+                        lat_torque=self.data.actuator_force[n:self.n_act].copy(),
+                        foot_y_P=float(self.data.site_xpos[self._heel["P"]][1]),
+                        foot_y_N=float(self.data.site_xpos[self._heel["N"]][1]))
         if self.torque_mode:
             info.update(cpg_net=self.rhythm.net.net.copy(), swing=self.rhythm.swing.copy(),
                         cpg_resets=self.rhythm.n_resets)
@@ -335,20 +401,40 @@ class ExoGaitEnv(gym.Env):
         return self._obs(), reward, terminated, truncated, info
 
     # --- measurements ------------------------------------------------------------
+    def _find_contact_geoms(self) -> None:
+        """Which geoms are ground (anything that is part of the world body) and which belong to
+        each foot. Terrain made of several geoms or a heightfield is picked up automatically."""
+        m = self.model
+        self._geom_kind = np.full(m.ngeom, -1)             # 0 = P foot, 1 = N foot, 2 = ground, 3 = torso
+        self._geom_kind[m.geom_bodyid == 0] = 2
+        for i, leg in enumerate(("P", "N")):
+            self._geom_kind[m.geom_bodyid == self._foot_body[leg]] = i
+        self._geom_kind[self.model.geom("torso").id] = 3
+        self._heel = {leg: m.site(f"{leg}_heel").id for leg in ("P", "N")}
+
+    def _ground_contacts(self, kind: int) -> list[tuple[int, bool]]:
+        """Contacts between the ground and one part (0 P foot, 1 N foot, 3 torso):
+        (contact number, True if the part is geom2)."""
+        out = []
+        n = self.data.ncon
+        if n:
+            for i, (a, b) in enumerate(self._geom_kind[self.data.contact.geom[:n]].tolist()):
+                if a == 2 and b == kind:
+                    out.append((i, True))
+                elif b == 2 and a == kind:
+                    out.append((i, False))
+        return out
+
     def foot_grf(self, leg: str) -> np.ndarray:
-        """Ground reaction force on one foot, world frame (x forward, z up), in N."""
-        gid = self._foot_geom[leg]
+        """Ground reaction force on one foot, world frame (x forward, y left, z up), in N."""
         total = np.zeros(3)
         f6 = np.zeros(6)
-        for i in range(self.data.ncon):
-            c = self.data.contact[i]
-            if {c.geom1, c.geom2} != {self._floor, gid}:
-                continue
+        for i, part_is_geom2 in self._ground_contacts(0 if leg == "P" else 1):
             mujoco.mj_contactForce(self.model, self.data, i, f6)
             # Contact frame rows: normal, tangent1, tangent2. The force acts on
             # geom2 along +normal, so flip it when the foot is geom1.
-            world = c.frame.reshape(3, 3).T @ f6[:3]
-            total += world if c.geom2 == gid else -world
+            world = self.data.contact.frame[i].reshape(3, 3).T @ f6[:3]
+            total += world if part_is_geom2 else -world
         return total
 
     # --- internals ------------------------------------------------------------
@@ -357,22 +443,35 @@ class ExoGaitEnv(gym.Env):
         if self.rl_only:
             contacts = [float(self._foot_contact(leg)) for leg in ("P", "N")]
             timers = np.clip(self._stance - self._air, -1.5, 1.5)   # + on the ground, - in the air
+            if self.dims == 3:
+                return self._obs3(contacts, timers)
             return np.concatenate([[q[1], q[2]], q[N_ROOT:], dq[:N_ROOT], dq[N_ROOT:],
                                    contacts, timers, self._prev_action]).astype(np.float32)
         ph = 2 * np.pi * self.phase
         return np.concatenate([
-            [q[1], q[2]], q[N_ROOT:], dq[:N_ROOT], dq[N_ROOT:],
+            q[self.root_ix[1:3]], q[self.qs], dq[self.root_ix[:3]], dq[self.qs],
             [np.sin(ph), np.cos(ph)], self.ref.at_phase(self.phase),
         ]).astype(np.float32)
 
+    def _obs3(self, contacts, timers) -> np.ndarray:
+        """Basic 3D observation (50). The sideways position is left out: steering is by heading."""
+        q, dq = self.data.qpos, self.data.qvel
+        pose = q[[self.ix[k] for k in ("z", "pitch", "roll", "yaw")]]
+        return np.concatenate([pose, q[self.qj], dq[self.root_ix], dq[self.qj],
+                               contacts, timers, self._prev_action]).astype(np.float32)
+
+    def _reward3(self, action, work_J, fell):
+        """Basic 3D reward: the 2D walking reward, nothing sideways yet."""
+        return self._reward_walk(action, work_J, fell)
+
     def _reward(self, action):
-        q, dq = self.data.qpos[N_ROOT:], self.data.qvel[N_ROOT:]
+        q, dq = self.data.qpos[self.qs], self.data.qvel[self.qs]
         q_ref = self.ref.at_phase(self.phase)
         dq_ref = self.ref.velocity_at_phase(self.phase)
         pose = np.exp(-2.0 * np.sum((q - q_ref) ** 2))
         vel = np.exp(-0.1 * np.sum((dq - dq_ref) ** 2))
         speed = np.exp(-4.0 * (self.data.qvel[0] - self.ref.speed) ** 2)
-        upright = np.exp(-10.0 * self.data.qpos[2] ** 2)
+        upright = np.exp(-10.0 * self.data.qpos[self.ix["pitch"]] ** 2)
         effort = 0.01 * float(np.sum(action ** 2))
         r = 0.55 * pose + 0.05 * vel + 0.20 * speed + 0.20 * upright - effort
         return float(r), {"r_pose": pose, "r_vel": vel, "r_speed": speed, "r_upright": upright,
@@ -384,7 +483,7 @@ class ExoGaitEnv(gym.Env):
         vx, v_t = float(self.data.qvel[0]), self.target_speed
         speed = min(vx, v_t) / v_t
         alive = 0.0 if fell else 1.0
-        upright = float(np.exp(-20.0 * self.data.qpos[2] ** 2))
+        upright = float(np.exp(-20.0 * self.data.qpos[self.ix["pitch"]] ** 2))
         # Foot timing: reward steps with a real swing at touchdown, punish feet that never lift.
         down = np.array([self._foot_contact(leg) for leg in ("P", "N")])
         touchdown = down & ~self._was_down
@@ -408,24 +507,22 @@ class ExoGaitEnv(gym.Env):
         speeding = max(0.0, vx - 1.5 * v_t)
         r = (1.0 * speed + 0.5 * alive + 0.5 * upright - 0.2 * effort - 0.1 * smooth - 0.5 * speeding
              + 10.0 * step_r - 5.0 * asym - 0.5 * long_stance - 1.0 * flight)
-        q = self.data.qpos[N_ROOT:]
+        q = self.data.qpos[self.qs]
         q_ref = self.ref.at_phase(self.phase)    # logged only, to compare with the patient's gait
         return float(r), {"r_speed": speed, "r_alive": alive, "r_upright": upright, "r_effort": effort,
                           "r_smooth": smooth, "r_step": step_r, "r_long_stance": long_stance, "r_flight": flight, "r_step_asym": asym, "r_pose": 0.0, "r_vel": 0.0,
                           "joint_err_rad": q - q_ref, "q_ref": q_ref}
 
     def _fallen(self) -> bool:
+        q = self.data.qpos
         if (self.torso_height < FALL_HEIGHT_FRACTION * self.h0
-                or abs(self.data.qpos[2]) > FALL_PITCH_RAD):
+                or abs(q[self.ix["pitch"]]) > FALL_PITCH_RAD
+                or (self.dims == 3 and abs(q[self.ix["roll"]]) > FALL_ROLL_RAD)):
             return True
-        for c in self.data.contact[: self.data.ncon]:
-            if {c.geom1, c.geom2} == {self._floor, self._torso_geom}:
-                return True
-        return False
+        return bool(self._ground_contacts(3))
 
     def _foot_contact(self, leg: str) -> bool:
-        gid = self._foot_geom[leg]
-        return any({c.geom1, c.geom2} == {self._floor, gid} for c in self.data.contact[: self.data.ncon])
+        return bool(self._ground_contacts(0 if leg == "P" else 1))
 
     # --- rendering ------------------------------------------------------------
     def render(self):

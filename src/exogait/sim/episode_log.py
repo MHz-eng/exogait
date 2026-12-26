@@ -26,6 +26,7 @@ import pandas as pd
 
 G = 9.81
 JOINT_KEYS = ("P_hip", "P_knee", "P_ankle", "N_hip", "N_knee", "N_ankle")
+LAT_KEYS = ("P_hip_abd", "P_hip_rot", "P_ankle_inv", "N_hip_abd", "N_hip_rot", "N_ankle_inv")   # 3D only
 EXO_KEYS = ("hip", "knee", "ankle")
 
 
@@ -66,14 +67,21 @@ class EpisodeRecorder:
                         f"heel_x_{leg}": info[f"heel_x_{leg}"]})
         row.update(work_human_J=info["work_human_J"], work_exo_J=info["work_exo_J"],
                    fell=int(info["fell"]), mass_kg=info["mass_kg"])
+        if "q_lat" in info:     # 3D body: sideways and turning motion
+            row.update({k: info[k] for k in ("y", "roll", "yaw", "vy", "foot_y_P", "foot_y_N")},
+                       grf_P_y_N=info["grf_P"][1], grf_N_y_N=info["grf_N"][1])
+            for i, k in enumerate(LAT_KEYS):
+                row[f"q_{k}_deg"] = np.degrees(info["q_lat"][i])
+                row[f"qtarget_{k}_deg"] = np.degrees(info["q_lat_target"][i])
+                row[f"tau_{k}_Nm"] = info["lat_torque"][i]
         if "cpg_net" in info:   # Phase 2 CPG outputs
             for i, leg in enumerate(("P", "N")):
                 row[f"cpg_net_{leg}"] = float(info["cpg_net"][i])
                 row[f"swing_{leg}"] = int(info["swing"][i])
             row["cpg_resets"] = int(info["cpg_resets"])
         if action is not None:
-            for i, k in enumerate(JOINT_KEYS):
-                row[f"action_{k}"] = float(np.asarray(action).ravel()[i])
+            for k, a in zip(JOINT_KEYS + LAT_KEYS, np.asarray(action).ravel()):
+                row[f"action_{k}"] = float(a)
         self.rows.append(row)
 
     def frame(self) -> pd.DataFrame:

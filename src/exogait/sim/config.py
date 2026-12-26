@@ -33,12 +33,21 @@ JOINT_RANGE = {"hip": (-40, 100), "knee": (-5, 120), "ankle": (-45, 30)}
 # Passive joint damping (Nm s/rad): soft tissue and joint friction.
 DAMPING = {"hip": 5.0, "knee": 5.0, "ankle": 3.0}
 
+# Extra joints of the 3D body (biped3d.py). Signs: abduction +, internal rotation +, inversion +.
+# Normal walking stays within about -10..8 deg of abduction, +-10 deg rotation, +-10 deg inversion.
+JOINT_RANGE_3D = {"hip_abd": (-25, 40), "hip_rot": (-35, 35), "ankle_inv": (-25, 30)}
+DAMPING_3D = {"hip_abd": 5.0, "hip_rot": 2.0, "ankle_inv": 1.5}
+
 # --- human joint actuators (position servos) --------------------------------
 # Torque limits are for a 70 kg adult and scale linearly with body mass.
 # Healthy peak walking torques are about 1.0-1.5 Nm/kg (hip, knee) and
 # 1.5 Nm/kg (ankle push-off); the limits leave headroom for recovery steps.
 TORQUE_LIMIT = {"hip": 150.0, "knee": 150.0, "ankle": 100.0}   # Nm at 70 kg
 KP = {"hip": 300.0, "knee": 300.0, "ankle": 200.0}             # Nm/rad at 70 kg
+# 3D joints: peak walking torques are about 1.0 Nm/kg (hip abductors), 0.2 Nm/kg (hip rotation)
+# and 0.2-0.4 Nm/kg (subtalar) (Winter 2009); limits again leave headroom for recovery.
+TORQUE_LIMIT_3D = {"hip_abd": 130.0, "hip_rot": 50.0, "ankle_inv": 40.0}
+KP_3D = {"hip_abd": 300.0, "hip_rot": 100.0, "ankle_inv": 100.0}
 REFERENCE_MASS = 70.0
 
 # --- exoskeleton motors -------------------------------------------------------
@@ -57,6 +66,7 @@ CONTACT_CONDIM = 3      # 3 = sliding friction with a normal force (no spin)
 EPISODE_SECONDS = 20.0
 FALL_HEIGHT_FRACTION = 0.6   # fall if hip height < 60 % of standing hip height
 FALL_PITCH_RAD = 0.8         # or torso pitch beyond ~46 deg
+FALL_ROLL_RAD = 0.8          # 3D: or torso roll beyond ~46 deg
 
 TERRAINS = ("flat",)                       # more are added in later phases
 CONTROLLER_MODES = ("rl", "rl_only", "cpg", "hybrid")
@@ -113,5 +123,11 @@ def config_table() -> str:
         rows.append((f"{j.capitalize()} human torque limit / Kp (70 kg)",
                      f"{TORQUE_LIMIT[j]:g} Nm / {KP[j]:g} Nm/rad, scaled by mass/70"))
         rows.append((f"{j.capitalize()} exo peak torque", f"{EXO_PEAK_TORQUE[j]:g} Nm"))
+    for j, label in (("hip_abd", "Hip abduction (3D)"), ("hip_rot", "Hip rotation (3D)"),
+                     ("ankle_inv", "Ankle inversion (3D)")):
+        rows.append((f"{label} range / damping",
+                     f"{JOINT_RANGE_3D[j][0]} to {JOINT_RANGE_3D[j][1]} deg / {DAMPING_3D[j]:g} Nm s/rad"))
+        rows.append((f"{label} torque limit / Kp (70 kg)",
+                     f"{TORQUE_LIMIT_3D[j]:g} Nm / {KP_3D[j]:g} Nm/rad, scaled by mass/70"))
     out = ["| Setting | Value |", "|---|---|"] + [f"| {a} | {b} |" for a, b in rows]
     return "\n".join(out)
