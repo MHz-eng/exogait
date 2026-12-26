@@ -50,11 +50,12 @@ Weights are in `WEIGHTS` (`src/exogait/sim/walk3d.py`), limits come from `src/ex
 | Assist, posture always rewarded | learned to stand still for 20 s | posture only pays while moving; falling behind ends the episode; the assist also pulls forward |
 | First unaided walk | 166 steps/min, 43 % double support, 32 deg swing knee | swing time scored linearly (the first version was flat far from the target), double support over 0.15 s penalised |
 | Cadence fixed | landing force 2.3 body weights | load sampled every 4 ms in training: the spike lasts a few ms and a 50 Hz reward never saw it |
-| First terrain policy | feet 3 cm apart sideways, like a tightrope | step width scored against 17 +- 6 cm |
+| First terrain policy | feet 3 cm apart sideways, like a tightrope | step width scored, first against 17 cm from the literature (Herssens et al.) |
 | Terrain policy at full difficulty | toes lifted to 29 deg in swing, push-off 10 deg | toe lift, push-off and thigh terms |
+| Step width target of 17 cm | contradicts this project's own healthy adults, whose heels are 3.2-11.2 cm apart (the papers do not all measure the same distance) | the dataset's range is used for both reward and test |
 
-The shipped policies went through these stages, so their reward changed on the way. The last stage used the
-final weights. `TRAIN = True` in `run_phase3.py` uses the final weights from the start; that shorter recipe has
+The shipped policies went through these stages, so their reward changed on the way. The last stage
+(2 M steps on terrain; 5 M on level ground for the twin, which had missed the ankle stage) used the final weights. `TRAIN = True` in `run_phase3.py` uses the final weights from the start; that shorter recipe has
 not been run end to end yet.
 
 ## How it is tested
@@ -65,7 +66,21 @@ not been run end to end yet.
   "more training" and "terrain training".
 - Difficulty goes on to 1.5 to find where the walker breaks.
 
+## Results (26 December 2026)
+Training steps: terrain walker 6.04 M level + 11.04 M terrain + 3.01 M ankle stage + 2.02 M last stage = 22.1 M; level-ground
+twin 6.04 M + 11.0 M + 5.01 M = 22.1 M. Tables: `results/phase3/eval3d/`; summary in the README.
+
+The ankle and step-width stages were checked for what they cost. On the fixed suite the change is within chance (278 of
+280 courses before, 276 after; hard mixed ground 20 of 20, then 18 of 20). Outside the training range the final walker is somewhat weaker: all
+families together 80 % before and 79 % after at difficulty 1.25, but 59 % and 43 % at 1.5 (70 courses each).
+Sideways push resistance fell from 175-200 N to 125 N. The final one is shipped because its ankle motion is human
+(swing peak 2 deg, was 29) and Phase 3 is judged inside the training range; the older policy is not in the package.
+
 ## Limits of these results
+- The reward and the gait table use the same human ranges for about a dozen measures (cadence, landing load, knee,
+  ankle, step width). Being inside those ranges shows the training worked; it is not independent evidence of
+  human-likeness. The measures with no term of their own in the reward (ankle moment, vertical and
+  sideways centre-of-mass motion, cadence regularity) are the fairer check.
 - One training seed per policy. The intervals cover courses and starts, not the luck of training. Phase 6 needs several seeds.
 - The 20 starting states are reused for every family, so families are not independent samples.
 - Obstacles span the whole path and are level across it. There is nothing to walk around.
@@ -78,5 +93,5 @@ not been run end to end yet.
 - Yu, Turk, Liu 2018, *Learning Symmetric and Low-Energy Locomotion*, https://arxiv.org/abs/1801.08093
 - Abdolhosseini et al. 2019, *On Learning Symmetric Locomotion*, https://www.cs.ubc.ca/~van/papers/2019-MIG-symmetry/2019-MIG-symmetry.pdf
 - Pinto et al. 2018, *Asymmetric Actor Critic for Image-Based Robot Learning*
-- Herssens et al. 2020, step width 17 +- 3 cm in adults, https://pmc.ncbi.nlm.nih.gov/articles/PMC7276550
+- Herssens et al. 2020, step width 17 +- 3 cm in adults (tried, then replaced by the dataset's range), https://pmc.ncbi.nlm.nih.gov/articles/PMC7276550
 - US Access Board, floor surfaces, https://www.access-board.gov/ada/guides/chapter-3-floor-and-ground-surfaces, and ramps, https://www.access-board.gov/ada/guides/chapter-4-ramps-and-curb-ramps/

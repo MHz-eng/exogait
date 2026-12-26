@@ -1,0 +1,5 @@
+controller,push_forward_N,push_backward_N,push_left_N,push_right_N
+RL trained flat,275.0,350.0,125.0,175.0
+RL trained on terrain,325.0,400.0,125.0,125.0
+CPG human-like,200.0,275.0,100.0,50.0
+CPG sturdy,400.0,325.0,100.0,225.0

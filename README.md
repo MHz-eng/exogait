@@ -14,7 +14,7 @@ The goal is a clean, tested Python implementation of the three-layer controller 
 | 4. Per-subject gains, min-error threshold, 50-subject analysis, measured GRF | planned |
 
 Research roadmap (CPG x RL): Phase 1 simulation foundation **done**, Phase 2 CPG-only walker **done** (2D, then 3D with a human-like gait),
-Phase 3 RL-only walker **flat ground done** (terrain next).
+Phase 3 RL-only walker **done** (2D on level ground, then 3D on terrain).
 
 ## Setup
 
@@ -150,9 +150,40 @@ Not reached: the ankle push-off (-4 deg, healthy -10 to -25). Neither version cl
 `results/phase2/cpg3d_params.json` (commissural coupling), sturdy = `cpg3d_params_matsuoka.json` (w_lr). Methods,
 reasons and all limits: [docs/phase2/METHODOLOGY_3D.md](docs/phase2/METHODOLOGY_3D.md).
 
-## Phase 3: RL-only walking controller
+## Phase 3: RL-only walking controller, 3D and terrain
 
-**Run it:** open `scripts\\run_phase3.py` and press Run. Outputs go to `logs\phase3\` and `results\phase3\`.
+**Run it:** open `scripts\\run_phase3.py` and press Run. Watch it: `scripts\\tools\\run_walk_3d.py`.
+Methods and reasons: [docs/phase3/METHODS.md](docs/phase3/METHODS.md).
+
+The controller is one neural network (PPO): no recorded gait, no gait clock, no CPG. It walks blind, on what the
+body can feel. All four walkers below use the same body, starting states and test courses. The two RL walkers had
+the same amount of training (22.1 M steps); only the ground differed. The CPG walkers were tuned on level ground only.
+
+| | RL trained on terrain | RL trained on level ground | CPG human-like | CPG sturdy |
+|---|---|---|---|---|
+| Terrain courses completed (of 280) | **276 (99 %)** | 153 (55 %) | 66 (24 %) | 162 (58 %) |
+| of which kinds never trained on (of 120) | **117 (98 %)** | 43 (36 %) | 13 (11 %) | 65 (54 %) |
+| Gait measures inside the human range (of 31) | 28 | 27 | 25 | 22 |
+| Falls in 10 level walks | 0 | 0 | 0 | 0 |
+| Speed on level ground (m/s) | 1.04 | 1.05 | 1.00 | 0.96 |
+| Largest push survived, forward / back / left / right (N, 0.1 s) | 325 / 400 / 125 / 125 | 275 / 350 / 125 / 175 | 200 / 275 / 100 / 50 | 400 / 325 / 100 / 225 |
+
+![Obstacles, mixed ground and waves at full difficulty](docs/phase3/terrain_walks.png)
+![Success against difficulty](results/phase3/eval3d/sweep.png)
+
+- **Terrain training is what made the difference.** The level-ground walker falls on all 40 slope courses, even the medium ones (ramps of 3-5 deg).
+- **Where it breaks:** above the training range. At 1.25 times it completes 30 % of the obstacle courses (7.5 cm) and
+  40 % of the mixed ones; at 1.5 times, 10 to 40 % of everything except side slopes and uneven ground (still 100 %).
+- **Not human yet:** feet 2.5 cm apart sideways (human 3.2-11.2), no upward ankle bend while standing (0 deg, human
+  5-18), thigh 2 deg too far back. The narrow steps go with weaker resistance to sideways pushes than an
+  earlier version of the same walker (125 against 175-200 N).
+- **Limit:** one training run per walker, so the luck of training is not measured. That belongs in Phase 6.
+
+Full tables: `results/phase3/eval3d/`.
+
+## Phase 3, first part: the 2D walker on level ground (16 December, earlier baseline)
+
+**Run it:** open `scripts\\tools\\run_phase3_2d.py` and press Run. Outputs go to `logs\phase3\` and `results\phase3\`.
 
 The controller is a PPO policy (Stable-Baselines3, 2 x 256 MLP) and nothing else: no recorded gait, no gait
 clock, no CPG. It is `ExoGaitEnv(controller="rl_only")` in `src/exogait/sim/env.py`.

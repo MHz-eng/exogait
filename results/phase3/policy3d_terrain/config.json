@@ -1,0 +1,9 @@
+{
+  "subject": 2,
+  "dims": 3,
+  "controller": "rl_only",
+  "terrain": "train_mix",
+  "terrain_level": 1.0,
+  "target_speed": 1.0,
+  "reward_weights": {}
+}

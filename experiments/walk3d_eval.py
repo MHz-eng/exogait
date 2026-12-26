@@ -237,7 +237,7 @@ def plot_sweep(df: pd.DataFrame, out: Path) -> None:
         for c, col in zip(names, COLOURS):
             g = df[(df.controller == c) & (df.kind == kind)].groupby("difficulty").success.agg(["sum", "count"])
             ci = np.array([wilson(int(k), int(n)) for k, n in g.to_numpy()])
-            ax.fill_between(g.index, ci[:, 0] * 100, ci[:, 1] * 100, color=col, alpha=0.12, lw=0)
+            ax.fill_between(g.index, ci[:, 0] * 100, ci[:, 1] * 100, color=col, alpha=0.07, lw=0)
             ax.plot(g.index, g["sum"] / g["count"] * 100, "-o", color=col, lw=2, ms=5, label=c)
         ax.set_title(FAMILY[kind], fontsize=11, loc="left")
         ax.set_ylim(-3, 103)

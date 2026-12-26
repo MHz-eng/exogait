@@ -1,0 +1,23 @@
+{
+  "out": "logs/phase3/runs/terrain_final",
+  "subject": "2",
+  "terrain": "train_mix",
+  "start_level": "1.0",
+  "target_speed": "1.0",
+  "weights": "{}",
+  "steps": "2000000",
+  "workers": "4",
+  "envs_per_worker": "16",
+  "timestep": "0.002",
+  "rollout": "256",
+  "lr": "0.0002",
+  "min_std": "0.15",
+  "assist": "0.0",
+  "batch": "1024",
+  "epochs": "6",
+  "log_std": "-1.2",
+  "seed": "0",
+  "init": "logs/phase3/runs/terrain_ankle",
+  "resume": "False",
+  "safe_copy": "/mnt/project-files/phase3_checkpoints/terrain_final"
+}
