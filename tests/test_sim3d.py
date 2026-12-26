@@ -67,7 +67,7 @@ def test_env_api_and_info():
     from gymnasium.utils.env_checker import check_env
     env = _env()
     check_env(env, skip_render_check=True)
-    assert env.n_act == 12 and env.observation_space.shape == (50,)
+    assert env.n_act == 12 and env.observation_space.shape == (env.task.n_obs,)
     env.reset(seed=0)
     _, _, _, _, info = env.step(np.zeros(12))
     assert info["q"].shape == (6,) and info["q_lat"].shape == (6,)

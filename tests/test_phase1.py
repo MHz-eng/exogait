@@ -179,8 +179,10 @@ def test_controller_switch():
 def test_bad_switches_rejected():
     with pytest.raises(ValueError):
         _env(controller="magic")
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(ValueError):
         _env(terrain="stairs")
+    with pytest.raises(ValueError):      # terrain needs the 3D body
+        _env(terrain="slope")
 
 
 def test_standing_grf_equals_body_weight():

@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from ..terrain.courses import KINDS
+
 # --- timing ---------------------------------------------------------------
 PHYSICS_TIMESTEP = 0.001   # s (1 kHz)
 CONTROL_HZ = 50            # Hz, must be 50-100 and divide 1 kHz exactly
@@ -68,7 +70,8 @@ FALL_HEIGHT_FRACTION = 0.6   # fall if hip height < 60 % of standing hip height
 FALL_PITCH_RAD = 0.8         # or torso pitch beyond ~46 deg
 FALL_ROLL_RAD = 0.8          # 3D: or torso roll beyond ~46 deg
 
-TERRAINS = ("flat",)                       # more are added in later phases
+# "flat", one family with random courses, or the training curriculum (see exogait/terrain/)
+TERRAINS = (*KINDS, "train_mix")
 CONTROLLER_MODES = ("rl", "rl_only", "cpg", "hybrid")
 
 

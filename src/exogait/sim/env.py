@@ -25,7 +25,10 @@ controller  where the joint targets come from:
               position servos to torque motors.
     "hybrid"  rhythm generator + policy residual. With the Phase 1 placeholder
               this behaves like "rl"; it diverges once the CPG exists.
-terrain     "flat" (others arrive with later phases)
+terrain     "flat"; with dims=3 also a terrain family ("slope", "side", "rough", "obstacles", "waves",
+            "steps", "mixed": a random course at terrain_level every episode) or "train_mix" (the
+            Phase 3 training curriculum). reset(options={"course": make_course(...)}) walks one
+            particular course. See exogait/terrain/.
 model       "stick" (7-link biped) or "human" (same skeleton, human-shaped,
             can wear the exoskeleton)
 exo         None, "off" (worn, unpowered) or "pid" (PID mirroring exo).
@@ -52,11 +55,9 @@ Observation (25): torso height offset from standing (rootz), torso pitch, 6
 joint angles, 3 root velocities, 6 joint velocities, sin/cos of gait phase, 6
 reference joint targets.
 
-With controller="rl_only" and dims=3 the observation (50) is: height offset, pitch, roll, yaw,
-12 joint angles, 6 root velocities (x, z, pitch, y, yaw, roll), 12 joint velocities, 2 contacts,
-2 foot timers and the 12 previous actions. The reward is the 2D one (nothing sideways yet).
+With controller="rl_only" and dims=3 the observation and the reward are in sim/walk3d.py.
 
-Reward with controller="rl_only" (Phase 3, see _reward_walk). No reference gait: only
+Reward with controller="rl_only", dims=2 (Phase 3, see _reward_walk). No reference gait: only
 what walking should achieve, plus two step terms that rule out shuffling and dragging a leg.
   1.0 * forward speed     min(vx, v_target) / v_target   (no bonus for going faster)
   0.5 * alive             for every step without a fall
@@ -100,12 +101,16 @@ from gymnasium import spaces
 
 from ..control.pid import CONTROLLERS
 from ..control.rhythm import RHYTHMS
+from ..terrain import KINDS, make_course
+from ..terrain.curriculum import Assist, Curriculum
+from ..terrain.ground import FlatGround, Ground, ground_xml
 from .biped import biped_xml, standing_height
 from .biped3d import biped3d_xml
 from .config import (CONTROLLER_MODES, DEFAULT, EXO_PEAK_TORQUE, FALL_HEIGHT_FRACTION,
                      FALL_PITCH_RAD, FALL_ROLL_RAD, TERRAINS, SimConfig)
 from .human import human_exo_xml
 from .reference import ReferenceGait, get_reference
+from .walk3d import CENTRE, SCALE, WalkTask3D
 
 ACTION_SCALE = 0.5   # rad of residual at |action| = 1
 # controller="rl_only": joint target = RL_ONLY_CENTRE + RL_ONLY_SCALE * action (rad), order
@@ -114,13 +119,11 @@ ACTION_SCALE = 0.5   # rad of residual at |action| = 1
 RL_ONLY_CENTRE = np.array([0.0, 0.6, 0.0] * 2)
 RL_ONLY_SCALE = np.array([1.0, 0.7, 0.6] * 2)
 RL_ONLY_STAND = np.array([0.05, 0.15, -0.05] * 2)   # starting pose (rad)
-# The 3D body's extra joints (hip_abd, hip_rot, ankle_inv per leg) in rl_only mode: centre 0,
-# +-1 covers +-23 deg of abduction, +-20 deg of rotation and +-20 deg of inversion.
-RL_ONLY_SCALE_3D = np.array([0.4, 0.35, 0.35] * 2)
 DEFAULT_TARGET_SPEED = 1.0   # m/s, the Phase 2 CPG walked at 1.02 m/s
 N_ROOT = 3           # rootx, rootz, rooty
 N_JOINTS = 6         # P hip, knee, ankle, N hip, knee, ankle (same order as the reference)
 G = 9.81
+TRAINING_CHUNK = 2   # physics steps per Python call with training=True (must divide frame_skip)
 
 
 class ExoGaitEnv(gym.Env):
@@ -133,11 +136,15 @@ class ExoGaitEnv(gym.Env):
                  controller: str = "rl", terrain: str = "flat",
                  rhythm: str = "reference_playback", rhythm_kwargs: dict | None = None,
                  config: SimConfig = DEFAULT, target_speed: float = DEFAULT_TARGET_SPEED,
-                 dims: int = 2, camera: str = "side", render_size: tuple[int, int] = (480, 640)):
+                 dims: int = 2, terrain_level: float = 0.5,
+                 reward_weights: dict | None = None, training: bool = False, assist: float = 0.0,
+                 camera: str = "side", render_size: tuple[int, int] = (480, 640)):
         if controller not in CONTROLLER_MODES:
             raise ValueError(f"controller must be one of {CONTROLLER_MODES}")
         if terrain not in TERRAINS:
-            raise NotImplementedError(f"terrain '{terrain}' arrives in a later phase; use {TERRAINS}")
+            raise ValueError(f"terrain must be one of {TERRAINS}")
+        if terrain != "flat" and dims != 3:
+            raise ValueError("terrain needs the 3D body: dims=3")
         if model == "stick" and (exo or paretic_strength != 1.0):
             raise ValueError("The exoskeleton and weakness options need model='human'.")
         if dims not in (2, 3):
@@ -152,7 +159,9 @@ class ExoGaitEnv(gym.Env):
         self.cfg, self.dims = config, dims
         self.controller_mode, self.terrain, self.model_name = controller, terrain, model
         if dims == 3:
-            xml = biped3d_xml(self.ref.body, timestep=config.timestep)
+            asset, world = ("", "") if terrain == "flat" else ground_xml(config.friction_str)
+            xml = biped3d_xml(self.ref.body, timestep=config.timestep, extra_asset=asset,
+                              extra_worldbody=world, ground=terrain == "flat")
         elif model == "human":
             xml = human_exo_xml(self.ref.body, exo=exo is not None,
                                 paretic_strength=paretic_strength, timestep=config.timestep)
@@ -160,6 +169,11 @@ class ExoGaitEnv(gym.Env):
             xml = biped_xml(self.ref.body, timestep=config.timestep)
         self.model = mujoco.MjModel.from_xml_string(xml)
         self.data = mujoco.MjData(self.model)
+        self.ground = FlatGround(self.model) if terrain == "flat" else Ground(self.model)
+        self.terrain_level = terrain_level
+        self.curriculum = Curriculum() if terrain == "train_mix" else None
+        self.assist = Assist(assist if training and dims == 3 else 0.0, target_speed)   # helping hand early in training
+        self.training = training              # True: leave the measurements out of info (faster)
         adr = lambda j: int(self.model.joint(j).qposadr[0])   # every joint has 1 DOF: same index in qvel
         self.ix = {"x": adr("rootx"), "z": adr("rootz"), "pitch": adr("rooty")}
         if dims == 3:
@@ -180,10 +194,7 @@ class ExoGaitEnv(gym.Env):
             raise NotImplementedError("rl_only is set up for the stick model without an exo for now")
         self.target_speed = float(target_speed)
         self._prev_action = np.zeros(self.n_act)
-        extra = self.n_act - N_JOINTS
-        self._rl_centre = np.concatenate([RL_ONLY_CENTRE, np.zeros(extra)])
-        self._rl_scale = np.concatenate([RL_ONLY_SCALE, RL_ONLY_SCALE_3D[:extra]])
-        self._rl_stand = np.concatenate([RL_ONLY_STAND, np.zeros(extra)])
+        self._rl_centre, self._rl_scale = (CENTRE, SCALE) if dims == 3 else (RL_ONLY_CENTRE, RL_ONLY_SCALE)
         self._air = np.zeros(2)       # time each foot (P, N) has been in the air, s
         self._stance = np.zeros(2)    # time each foot has been on the ground, s
         self._was_down = np.ones(2, dtype=bool)
@@ -224,7 +235,9 @@ class ExoGaitEnv(gym.Env):
         self._find_contact_geoms()
 
         self.action_space = spaces.Box(-1.0, 1.0, (self.n_act,), np.float32)
-        self.observation_space = spaces.Box(-np.inf, np.inf, ((3 * self.n_act + 2 * len(self.ix) + 2 if dims == 3 else 27) if self.rl_only else 25,), np.float32)
+        self.task = WalkTask3D(self, self.target_speed, reward_weights) if self.rl_only and dims == 3 else None
+        n_obs = self.task.n_obs if self.task else 27 if self.rl_only else 25
+        self.observation_space = spaces.Box(-np.inf, np.inf, (n_obs,), np.float32)
         self._renderer = None
         self._viewer = None
         self.phase0 = 0.0
@@ -253,8 +266,8 @@ class ExoGaitEnv(gym.Env):
         return float(self.h0 + q[self.ix["z"]] - self.ground_height(q[self.ix["x"]], y))
 
     def ground_height(self, x: float, y: float = 0.0) -> float:
-        """Floor height at (x, y). Flat ground here; terrains override it."""
-        return 0.0
+        """Height of the ground (or of an obstacle's top) at (x, y)."""
+        return float(self.ground.height(x, y))
 
     def heading_error(self) -> float:
         """Yaw away from straight ahead (rad, + left); 0 in 2D."""
@@ -270,24 +283,32 @@ class ExoGaitEnv(gym.Env):
     # --- gym API ------------------------------------------------------------
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
-        mujoco.mj_resetData(self.model, self.data)
-        # Reference state initialisation: start at a random point in the gait cycle.
         opts = options or {}
+        self._lay_ground(opts.get("course"))        # looks at how the last episode ended, so before the reset
+        course_mocap = self.data.mocap_pos.copy()
+        mujoco.mj_resetData(self.model, self.data)
+        self.data.mocap_pos[:] = course_mocap
+        # Reference state initialisation: start at a random point in the gait cycle.
         self.phase0 = float(opts["phase0"]) if "phase0" in opts else float(self.np_random.uniform())
         self.rhythm.reset(self.phase0)
         self._push_steps = 0
         self.data.xfrc_applied[:] = 0.0
-        if self.rl_only:
+        if self.task is not None:
+            q0, dq0, v0 = self.task.initial_state(self.np_random)
+            self.data.qpos[self.qj], self.data.qvel[self.qj] = q0, dq0
+            self.data.qvel[self.ix["x"]] = v0
+            self.data.ctrl[:self.n_act] = np.clip(q0, self._ctrl_lo, self._ctrl_hi)
+        elif self.rl_only:
             # No reference: start from a stand with random joint noise and a random forward
             # speed between 0 and the target, so the policy learns to start and to keep going.
             noise = max(self.init_noise, 0.05)
-            self.data.qpos[self.qj] = self._rl_stand + self.np_random.normal(0, noise, self.n_act)
+            self.data.qpos[self.qj] = RL_ONLY_STAND + self.np_random.normal(0, noise, self.n_act)
             self.data.qvel[self.qj] = self.np_random.normal(0, noise, self.n_act)
             self.data.qvel[0] = float(self.np_random.uniform(0.0, self.target_speed))
-            self._prev_action = (self._rl_stand - self._rl_centre) / self._rl_scale
+            self._prev_action = (RL_ONLY_STAND - self._rl_centre) / self._rl_scale
             self._air[:], self._stance[:], self._was_down[:] = 0.0, 0.0, True
             self._last_step[:] = np.nan
-            self.data.ctrl[:self.n_act] = np.clip(self._rl_stand, self._ctrl_lo, self._ctrl_hi)
+            self.data.ctrl[:self.n_act] = np.clip(RL_ONLY_STAND, self._ctrl_lo, self._ctrl_hi)
         elif self.uses_rhythm and hasattr(self.rhythm, "initial_pose"):
             # A CPG starts from its own state: put the body in the matching pose.
             q0, v0 = self.rhythm.initial_pose()
@@ -312,7 +333,28 @@ class ExoGaitEnv(gym.Env):
         self.data.qpos[self.ix["z"]] -= lowest - 0.002
         mujoco.mj_forward(self.model, self.data)
         self.steps = 0
+        if self.task is not None:
+            self.task.start()
         return self._obs(), {}
+
+    def _lay_ground(self, course) -> None:
+        """Lay out the episode's course: the given one, or whatever `terrain` asks for."""
+        if self.steps > 0 and self.training:
+            self.assist.report(self._fallen(), self._distance, self.target_speed * self.max_steps * self.dt)
+        if self.terrain == "flat":
+            if course is not None and not course.is_flat:
+                raise ValueError('this env was built with terrain="flat"; use terrain="mixed" (any family) to '
+                                 "walk other courses")
+            return
+        if course is None:
+            if self.curriculum is not None:
+                if self.steps > 0:
+                    self.curriculum.report(self._fallen(), self._distance,
+                                           self.target_speed * self.max_steps * self.dt)
+                course = self.curriculum.next_course(self.np_random)
+            else:
+                course = make_course(self.terrain, self.terrain_level, int(self.np_random.integers(1_000_000)))
+        self.ground.set(course, self.data)
 
     def joint_targets(self, action: np.ndarray, phase: float) -> np.ndarray:
         if self.controller_mode == "rl":
@@ -342,32 +384,59 @@ class ExoGaitEnv(gym.Env):
         # Step the physics at 1 kHz, integrating positive mechanical work as we go.
         h = self.model.opt.timestep
         work_human = work_exo = 0.0
-        for _ in range(self.frame_skip):
+        push_ends = True            # clear the push force once it is over
+        chunk = TRAINING_CHUNK if self.training and self._push_steps == 0 and not self.torque_mode else 1
+        if chunk > 1:               # training: fewer Python calls, work sampled every few steps
+            self.data.xfrc_applied[self._torso_body] = 0.0
+            for _ in range(self.frame_skip // chunk):
+                if self.assist.level > 0:
+                    self.data.xfrc_applied[self._torso_body] = self.assist.wrench(self.data.qpos, self.data.qvel, self.ix)
+                mujoco.mj_step(self.model, self.data, chunk)
+                power = self.data.actuator_force[:self.n_act] * self.data.qvel[self.qj]
+                work_human += float(power[power > 0].sum()) * h * chunk
+                if self.task is not None:     # landing spikes last a few ms: a 50 Hz sample misses them
+                    self.task.peak_load = np.maximum(self.task.peak_load, self.task.foot_loads())
+        for _ in range(self.frame_skip if chunk == 1 else 0):
             if self.torque_mode:   # the CPG's joint PID runs at the physics rate
                 self.data.ctrl[:self.n_act] = np.clip(self.rhythm.torques(self), self._ctrl_lo, self._ctrl_hi)
             if self._push_steps > 0:
                 self.data.xfrc_applied[self._torso_body, :3] = self._push
                 self._push_steps -= 1
-            else:
+                if self._push_steps == 0:
+                    push_ends = True
+            elif push_ends:
                 self.data.xfrc_applied[self._torso_body, :3] = 0.0
+                push_ends = False
             mujoco.mj_step(self.model, self.data)
             if self.substep_hook is not None:
                 self.substep_hook(self)
             dq = self.data.qvel[self.qj]
-            work_human += float(np.clip(self.data.actuator_force[:self.n_act] * dq, 0, None).sum()) * h
+            power = self.data.actuator_force[:self.n_act] * dq
+            work_human += float(power[power > 0].sum()) * h
             if self.exo_controller is not None:
                 exo_force = self.data.actuator_force[N_JOINTS:N_JOINTS + 3]
                 work_exo += float(np.clip(exo_force * dq[:3], 0, None).sum()) * h
         self.steps += 1
 
         terminated = self._fallen()
-        if self.rl_only:
-            walk_reward = self._reward3 if self.dims == 3 else self._reward_walk
-            reward, terms = walk_reward(action, work_human, terminated)
+        if self.task is not None:
+            reward, terms = self.task.reward(action, work_human, terminated)
+        elif self.rl_only:
+            reward, terms = self._reward_walk(action, work_human, terminated)
         else:
             reward, terms = self._reward(action)
         self._prev_action = action.copy()
         truncated = self.steps >= self.max_steps
+        self._distance = float(self.data.qpos[self.ix["x"]])
+        if self.training:
+            # Standing still or marching on the spot is not worth simulating: end it early.
+            behind = self._distance < 0.5 * self.target_speed * self.data.time - 1.5
+            terminated = terminated or behind
+            course = getattr(self.ground, "course", None)
+            info = {"x": self._distance, "course": course.kind if course else "flat",
+                    "level": course.difficulty if course else 0.0,
+                    "assist": self.assist.level}
+            return self._obs(), reward, terminated, truncated, info
         grf = {leg: self.foot_grf(leg) for leg in ("P", "N")}
         info = {**terms, "x": float(self.data.qpos[0]), "dx": float(self.data.qpos[0] - x0),
                 "t": float(self.data.time), "phase": self.phase,
@@ -402,11 +471,10 @@ class ExoGaitEnv(gym.Env):
 
     # --- measurements ------------------------------------------------------------
     def _find_contact_geoms(self) -> None:
-        """Which geoms are ground (anything that is part of the world body) and which belong to
-        each foot. Terrain made of several geoms or a heightfield is picked up automatically."""
+        """Which geoms are ground (floor, height field, obstacles) and which belong to each foot."""
         m = self.model
         self._geom_kind = np.full(m.ngeom, -1)             # 0 = P foot, 1 = N foot, 2 = ground, 3 = torso
-        self._geom_kind[m.geom_bodyid == 0] = 2
+        self._geom_kind[self.ground.is_ground] = 2
         for i, leg in enumerate(("P", "N")):
             self._geom_kind[m.geom_bodyid == self._foot_body[leg]] = i
         self._geom_kind[self.model.geom("torso").id] = 3
@@ -439,12 +507,12 @@ class ExoGaitEnv(gym.Env):
 
     # --- internals ------------------------------------------------------------
     def _obs(self) -> np.ndarray:
+        if self.task is not None:
+            return self.task.obs()
         q, dq = self.data.qpos, self.data.qvel
         if self.rl_only:
             contacts = [float(self._foot_contact(leg)) for leg in ("P", "N")]
             timers = np.clip(self._stance - self._air, -1.5, 1.5)   # + on the ground, - in the air
-            if self.dims == 3:
-                return self._obs3(contacts, timers)
             return np.concatenate([[q[1], q[2]], q[N_ROOT:], dq[:N_ROOT], dq[N_ROOT:],
                                    contacts, timers, self._prev_action]).astype(np.float32)
         ph = 2 * np.pi * self.phase
@@ -452,17 +520,6 @@ class ExoGaitEnv(gym.Env):
             q[self.root_ix[1:3]], q[self.qs], dq[self.root_ix[:3]], dq[self.qs],
             [np.sin(ph), np.cos(ph)], self.ref.at_phase(self.phase),
         ]).astype(np.float32)
-
-    def _obs3(self, contacts, timers) -> np.ndarray:
-        """Basic 3D observation (50). The sideways position is left out: steering is by heading."""
-        q, dq = self.data.qpos, self.data.qvel
-        pose = q[[self.ix[k] for k in ("z", "pitch", "roll", "yaw")]]
-        return np.concatenate([pose, q[self.qj], dq[self.root_ix], dq[self.qj],
-                               contacts, timers, self._prev_action]).astype(np.float32)
-
-    def _reward3(self, action, work_J, fell):
-        """Basic 3D reward: the 2D walking reward, nothing sideways yet."""
-        return self._reward_walk(action, work_J, fell)
 
     def _reward(self, action):
         q, dq = self.data.qpos[self.qs], self.data.qvel[self.qs]
@@ -529,6 +586,7 @@ class ExoGaitEnv(gym.Env):
         if self.render_mode == "rgb_array":
             if self._renderer is None:
                 self._renderer = mujoco.Renderer(self.model, *self.render_size)
+            self.ground.upload(renderer=self._renderer)
             self._renderer.update_scene(self.data, camera=self.camera)
             return self._renderer.render()
         if self.render_mode == "human":
@@ -541,6 +599,7 @@ class ExoGaitEnv(gym.Env):
                 cam.trackbodyid = self.model.body("torso").id
                 cam.distance = 7.0 if self.camera == "wide" else 3.0
                 cam.azimuth, cam.elevation = 90.0, -8.0
+            self.ground.upload(viewer=self._viewer)
             self._viewer.sync()
 
     def close(self):

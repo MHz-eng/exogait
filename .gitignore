@@ -23,3 +23,9 @@ MUJOCO_LOG.TXT
 !results/phase2/coupling/**
 !results/biomech/
 !results/biomech/**
+!results/phase3/policy3d_flat/
+!results/phase3/policy3d_flat/*
+!results/phase3/policy3d_terrain/
+!results/phase3/policy3d_terrain/*
+!results/phase3/eval3d/
+!results/phase3/eval3d/*
