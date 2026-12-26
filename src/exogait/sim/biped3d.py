@@ -24,6 +24,7 @@ Arms      two hanging arm masses (Winter 2009: 5 % of body mass each) at shoulde
 Feet      a box for shape and mass; the ground contact is four spheres (inner and outer heel,
           inner and outer toe). Spheres are fast and steady on uneven ground. The support area
           is 0.055 x height wide (Drillis & Contini 1966), about 9 cm; the MATLAB code used 8 cm.
+          A touch sensor under each sole gives the foot load (N) without looping over contacts.
 Legs      shanks and feet collide with the other leg, so the legs cannot pass through each other.
 
 Not modelled: a waist joint (pelvis and trunk are one body, so pelvic drop and trunk lean are
@@ -106,6 +107,7 @@ def biped3d_xml(body: BodyModel, timestep: float = PHYSICS_TIMESTEP, name: str =
             {joint('ankle_inv')}
             <geom name="{side}_foot" type="box" pos="{(foot / 2 - heel_back):.4f} 0 {-ankle_h / 2:.4f}" size="{foot / 2:.4f} {half_w:.4f} {ankle_h / 2 - 0.004:.4f}" mass="{m_leg['foot']:.3f}" rgba="{rgba}" contype="0" conaffinity="0"/>
             <geom name="{side}_foot_core" type="capsule" fromto="{-heel_back + 0.03:.4f} 0 {-ankle_h / 2:.4f} {foot - heel_back - 0.03:.4f} 0 {-ankle_h / 2:.4f}" size="0.03" mass="0" rgba="0 0 0 0" {cross}/>{spheres}
+            <site name="{side}_sole" type="box" pos="{(foot / 2 - heel_back):.4f} 0 {-ankle_h:.4f}" size="{foot / 2 + 0.01:.4f} {half_w + 0.01:.4f} 0.015" rgba="0 0 0 0"/>
             <site name="{side}_heel" pos="{-heel_back:.4f} 0 {-ankle_h:.4f}" size="0.01"/>
             <site name="{side}_toe" pos="{(foot - heel_back):.4f} 0 {-ankle_h:.4f}" size="0.01"/>
           </body>
@@ -159,5 +161,9 @@ def biped3d_xml(body: BodyModel, timestep: float = PHYSICS_TIMESTEP, name: str =
   <actuator>
 {actuators}
   </actuator>
+  <sensor>
+    <touch name="P_load" site="P_sole"/>
+    <touch name="N_load" site="N_sole"/>
+  </sensor>
 </mujoco>
 """

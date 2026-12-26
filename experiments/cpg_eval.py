@@ -12,9 +12,11 @@ Parts (--only picks some):
               walk/episode_XXXX.csv + summary.csv, plotted, plus the CPG timing plot.
   stability   survival over seeds, torso pitch RMS, hip height range, stride-time
               variability, and a push test: pushes of growing size (forward and backward,
-              0.1 s on the torso at t = 5 s); the largest one it survives is reported.
+              0.1 s on the torso at t = 5 s; also to each side in 3D); the largest one it survives is reported.
   speed       speed / energy sweep: the stride period is varied around the tuned value
               and each gait is walked for --seconds. -> speed_energy.png
+The parameter file decides the walker: cpg3d_params.json is the human-like walker on the 3D body,
+cpg_params.json the original Phase 2 walker on the 2D body.
 Energy = cost of transport: positive mechanical joint work / (body weight x distance).
 All numbers also go to phase2_results.json.
 """
@@ -31,34 +33,38 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from exogait.control.cpg import (CPGWalkParams, MatsuokaNetwork, MatsuokaOscillator,  # noqa: E402
-                                 MatsuokaParams, measure_period, swing_targets)
+from exogait.control.cpg import (CPGWalkParams, MatsuokaOscillator, MatsuokaParams,  # noqa: E402
+                                 make_network, measure_period, swing_targets)
+from exogait.control.cpg3d import HumanCPGParams, load_walk_params  # noqa: E402
 
 COL = {"P": "#c0392b", "N": "#2c6fbb"}
 
 
 def load_params(path: Path | None) -> CPGWalkParams:
     if path and Path(path).exists():
-        return CPGWalkParams.load(path)
+        return load_walk_params(path)
     return CPGWalkParams()
 
 
 def make_env(params, subject=2, seconds=20.0, noise=0.02, **kw):
     from exogait.sim.config import SimConfig
     from exogait.sim.env import ExoGaitEnv
-    return ExoGaitEnv(subject=subject, controller="cpg", rhythm="matsuoka",
+    if isinstance(params, HumanCPGParams):         # the human-like walker on the 3D body
+        kw = {"dims": 3, **kw}
+    return ExoGaitEnv(subject=subject, controller="cpg",
+                      rhythm="human" if isinstance(params, HumanCPGParams) else "matsuoka",
                       rhythm_kwargs={"params": params}, init_noise=noise,
                       config=SimConfig(episode_seconds=seconds), **kw)
 
 
-def walk_once(env, seed, push_at=None, push_force=0.0, push_dur=0.1):
+def walk_once(env, seed, push_at=None, push_force=0.0, push_dur=0.1, lateral=0.0):
     """One episode; returns (fell, time, distance, positive work)."""
     env.reset(seed=seed)
     work, x0 = 0.0, float(env.data.qpos[0])
     pushed = False
     while True:
         if push_at is not None and not pushed and env.data.time >= push_at:
-            env.push(push_force, push_dur)
+            env.push(push_force, push_dur, lateral=lateral)
             pushed = True
         _, _, term, trunc, info = env.step(np.zeros(6))
         work += info["work_human_J"]
@@ -78,8 +84,7 @@ def part_oscillator(params: CPGWalkParams, out: Path) -> dict:
     # Coupled network from three different starts: always ends in anti-phase.
     corr = []
     for u0 in ([[0.5, -0.5], [-0.5, 0.5]], [[0.5, -0.5], [0.45, -0.5]], [[0.1, 0.0], [0.2, 0.1]]):
-        net = MatsuokaNetwork(MatsuokaParams(params.tau1, params.tau2, params.w_fe, params.beta, params.s),
-                              w_lr=params.w_lr, period=params.period)
+        net = make_network(params)
         net.u, net.v = np.array(u0, float), np.zeros((2, 2))
         rec = []
         for _ in range(int(20 / dt)):
@@ -88,8 +93,7 @@ def part_oscillator(params: CPGWalkParams, out: Path) -> dict:
         rec = np.array(rec[len(rec) // 2:])
         corr.append(float(np.corrcoef(rec.T)[0, 1]))
     res["left_right_correlation"] = corr       # -1 = perfect anti-phase
-    net = MatsuokaNetwork(MatsuokaParams(params.tau1, params.tau2, params.w_fe, params.beta, params.s),
-                          w_lr=params.w_lr, period=params.period)
+    net = make_network(params)
     res["target_period_s"] = params.period
     res["calibrated_period_s"] = net.period
     res["time_constant_scale"] = net.scale
@@ -256,11 +260,14 @@ def part_walk(params, out: Path, subject, seeds, seconds) -> dict:
 
 def part_stability(params, out: Path, subject, seconds) -> dict:
     res = {}
-    for direction, sign in (("forward", 1), ("backward", -1)):
+    dirs = {"forward": (1, 0), "backward": (-1, 0)}
+    if isinstance(params, HumanCPGParams):
+        dirs.update(left=(0, 1), right=(0, -1))
+    for direction, (fx, fy) in dirs.items():
         best = 0.0
         for f in range(25, 401, 25):
             ok = all(not walk_once(make_env(params, subject, 10.0), seed, push_at=5.0,
-                                   push_force=sign * f)[0] for seed in (0, 1))
+                                   push_force=fx * f, lateral=fy * f)[0] for seed in (0, 1))
             if not ok:
                 break
             best = float(f)

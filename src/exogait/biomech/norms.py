@@ -68,6 +68,25 @@ HUMAN_WALKING: dict[str, NormBand] = {
                                      "the foot is decelerated in terminal swing and set down gently"),
 }
 
+# The same idea for the measures the dataset adds: 5th to 95th percentile of the 118 able-bodied adults
+# who walked at 0.9-1.4 m/s in this project's dataset [D] (experiments/able_bodied_norms.py ->
+# data/norms/able_bodied_subjects.csv). The dataset also confirms the textbook bands above.
+HUMAN_WALKING_EXTRA: dict[str, NormBand] = {
+    "speed_ms": NormBand(1.0, 1.4, "m/s", "[D]", "comfortable walking speed"),
+    "ankle_df_peak_deg": NormBand(4.9, 18.3, "deg", "[D]", "shank rolls forward over the standing foot"),
+    "ankle_moment_peak": NormBand(1.19, 1.72, "Nm/kg", "[D]", "peak calf (plantarflexor) moment at push-off"),
+}
+HUMAN_WALKING_LATERAL: dict[str, NormBand] = {
+    "step_width_cm": NormBand(3.2, 11.2, "cm", "[D]", "sideways distance between the heels at heel strike"),
+    "com_lat_range_cm": NormBand(1.3, 3.7, "cm", "[D]", "side-to-side sway of the centre of mass per stride"),
+    "xcom_offset_cm": NormBand(0.0, 3.0, "cm", "[D]",
+                               "how far outside the extrapolated centre of mass the foot lands"),
+    "trunk_roll_range_deg": NormBand(0.0, 7.2, "deg", "[D]", "side-to-side trunk lean over a stride"),
+    "hip_add_stance_deg": NormBand(1.5, 14.0, "deg", "[D]", "stance hip adduction (pelvis over the foot)"),
+    "yaw_range_deg": NormBand(0.0, 15.1, "deg", "[D]", "pelvis turning over a stride"),
+    "min_foot_gap_cm": NormBand(0.3, 8.4, "cm", "[D]", "closest sideways approach of the heels; never crossed"),
+}
+
 # Decision-relevant numbers from the same sources, used by rules.py.
 KNEE_QUASI_STIFFNESS_NM_PER_RAD_KG = 3.0   # weight acceptance, ~1.2 m/s [S][W]: ~0.7 Nm/kg over ~15 deg
 

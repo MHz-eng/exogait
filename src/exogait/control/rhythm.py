@@ -28,5 +28,7 @@ class ReferencePlayback:
 
 
 from .cpg import matsuoka_walker  # noqa: E402
+from .cpg3d import human_cpg_walker  # noqa: E402
 
-RHYTHMS = {"reference_playback": ReferencePlayback, "matsuoka": matsuoka_walker}
+RHYTHMS = {"reference_playback": ReferencePlayback, "matsuoka": matsuoka_walker,
+           "human": human_cpg_walker}

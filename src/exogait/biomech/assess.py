@@ -9,6 +9,8 @@ is too coarse to see a 20-60 ms bounce):
   ankle_P, ankle_N           rad, dorsiflexion +
   heel_vz_P, heel_vz_N       m/s, heel vertical velocity (optional)
   torso_height, pitch        m, rad
+record.TraceRecorder makes one, with more (centre of mass, ankle torque and, in 3D, roll, yaw,
+foot and hip positions); the measures that need those are added when they are there.
 """
 from __future__ import annotations
 
@@ -115,23 +117,83 @@ def assess_trace(tr: dict, rules: BiomechRules = DEFAULT_RULES, skip_s: float = 
     for k, v in per.items():
         m[k] = float(np.median(v)) if v else np.nan
 
+    if "x" in tr:
+        m["speed_ms"] = float((tr["x"][-1] - tr["x"][0]) / (t[-1] - t[0]))
+    if "ankle_tau_P" in tr:
+        m["ankle_moment_peak"] = float(np.median([np.percentile(tr[f"ankle_tau_{l}"], 99) for l in "PN"]))
+        m["ankle_df_peak_deg"] = float(np.degrees(np.median(
+            [np.percentile(tr[f"ankle_{l}"][(down_p if l == "P" else down_n)], 99) for l in "PN"])))
+    if "roll" in tr:
+        m.update(_lateral(tr, t, ev))
     m["knee_swing_peak_deg"] = float(np.degrees(np.median([tr["knee_P"].max(), tr["knee_N"].max()])))
     m["thigh_ext_peak_deg"] = float(np.degrees(np.median([np.percentile(tr[f"thigh_{l}"], 1) for l in "PN"])))
     m["thigh_flex_peak_deg"] = float(np.degrees(np.median([np.percentile(tr[f"thigh_{l}"], 99) for l in "PN"])))
     m["ankle_pf_peak_deg"] = float(np.degrees(np.median([np.percentile(tr[f"ankle_{l}"], 1) for l in "PN"])))
+    if "com_z" in tr:       # the centre of mass itself when it was recorded, else the hip height
+        tr["torso_height"] = tr["com_z"]
     m["com_excursion_cm"] = float((np.percentile(tr["torso_height"], 99) - np.percentile(tr["torso_height"], 1)) * 100)
     m["trunk_pitch_range_deg"] = float(np.degrees(np.percentile(tr["pitch"], 99) - np.percentile(tr["pitch"], 1)))
     return m
 
 
+def _lateral(tr: dict, t: np.ndarray, ev: dict) -> dict:
+    """Sideways and turning measures of a 3D walk (medians over strides), defined as in
+    experiments/able_bodied_norms.py so they compare directly with the dataset."""
+    out = {k: [] for k in ("step_width_cm", "com_lat_range_cm", "xcom_offset_cm", "trunk_roll_range_deg",
+                           "hip_add_stance_deg", "yaw_range_deg", "min_foot_gap_cm")}
+    for leg, other, s in (("P", "N", 1.0), ("N", "P", -1.0)):
+        st = ev[leg][0]
+        gap = s * (tr[f"foot_y_{leg}"] - tr[f"foot_y_{other}"])
+        for a, b in zip(st[:-1], st[1:]):
+            if not 0.3 < t[b] - t[a] < 4.0:
+                continue
+            y = tr["com_y"][a:b]
+            out["com_lat_range_cm"].append(np.ptp(y - np.linspace(y[0], y[-1], len(y))) * 100)
+            out["trunk_roll_range_deg"].append(np.degrees(np.ptp(tr["roll"][a:b])))
+            out["yaw_range_deg"].append(np.degrees(np.ptp(tr["yaw"][a:b])))
+            out["min_foot_gap_cm"].append(gap[a:b].min() * 100)
+            out["hip_add_stance_deg"].append(-np.degrees(tr[f"hip_abd_{leg}"][a:a + int(0.6 * (b - a))].min()))
+        for a in st:
+            out["step_width_cm"].append(gap[a] * 100)
+            out["xcom_offset_cm"].append(s * (tr[f"foot_y_{leg}"][a] - tr["xcom_y"][a]) * 100)
+    m = {k: float(np.median(v)) if v else np.nan for k, v in out.items()}
+    m["heading_deg"] = float(np.degrees(np.abs(np.mean(tr["yaw"]))))
+    m["roll_mean_deg"] = float(np.degrees(np.mean(tr["roll"])))
+    return m
+
+
+def stride_curves(tr: dict, keys=("thigh", "knee", "ankle"), rules: BiomechRules = DEFAULT_RULES,
+                  skip_s: float = 2.0) -> dict[str, np.ndarray]:
+    """Mean curve over a stride (101 points from own heel strike, both legs pooled), degrees."""
+    t = np.asarray(tr["t"])
+    keep = t >= t[0] + skip_s
+    out = {k: [] for k in keys}
+    grid = np.linspace(0, 1, 101)
+    for leg in "PN":
+        strikes, _, _ = _leg_events(t[keep], np.asarray(tr[f"load_{leg}"])[keep], rules)
+        for a, b in zip(strikes[:-1], strikes[1:]):
+            if 300 < b - a < 4000:
+                for k in keys:
+                    x = np.asarray(tr[f"{k}_{leg}"])[keep][a:b]
+                    out[k].append(np.degrees(np.interp(grid, np.linspace(0, 1, b - a), x)))
+    return {k: np.mean(v, axis=0) if v else np.full(101, np.nan) for k, v in out.items()}
+
+
+def all_bands(three_d: bool = True) -> dict:
+    """Every band that applies: the core ones, the dataset's extra ones and (3D) the sideways ones."""
+    from .norms import HUMAN_WALKING_EXTRA, HUMAN_WALKING_LATERAL
+    return {**HUMAN_WALKING, **HUMAN_WALKING_EXTRA, **(HUMAN_WALKING_LATERAL if three_d else {})}
+
+
 def band_table(results: dict[str, dict], keys: list[str] | None = None) -> str:
     """Markdown table: one column per controller, each value marked against the human band."""
     keys = keys or list(HUMAN_WALKING)
+    bands = all_bands()
     names = list(results)
     out = ["| Measure | Human | " + " | ".join(names) + " |",
            "|---|---|" + "---|" * len(names)]
     for k in keys:
-        b = HUMAN_WALKING[k]
+        b = bands[k]
         cells = []
         for n in names:
             v = results[n].get(k, np.nan)

@@ -194,19 +194,42 @@ class MatsuokaNetwork:
 
     def step(self, dt: float, s_extra: np.ndarray | float = 0.0) -> None:
         n = max(1, int(round(dt / H)))
-        for _ in range(n):
-            self._euler(s_extra)
+        self._advance(n, s_extra)
         if self.cycle:
             self.idx = (self.idx + n) % len(self.cycle)
             self.leg_idx = (self.leg_idx + n) % len(self.cycle)
 
+    def _advance(self, n: int, s_extra, record: list | None = None) -> None:
+        """n Euler steps of _euler in plain floats: same equations and order of operations, about
+        5x faster than numpy on arrays this small (this loop runs at 1 kHz)."""
+        p = self.base
+        b, s0, wfe, t1, t2 = p.beta, p.s, p.w_fe, self.tau1, self.tau2
+        (uf0, ue0), (uf1, ue1) = self.u.tolist()
+        (vf0, ve0), (vf1, ve1) = self.v.tolist()
+        w0, w1 = self.w_into.tolist()
+        (xf0, xe0), (xf1, xe1) = np.broadcast_to(np.asarray(s_extra, float), (2, 2)).tolist()
+        for _ in range(n):
+            yf0, ye0, yf1, ye1 = max(uf0, 0.0), max(ue0, 0.0), max(uf1, 0.0), max(ue1, 0.0)
+            df0 = (-uf0 - (wfe * ye0 + w0 * yf1) - b * vf0 + s0 + xf0) / t1
+            de0 = (-ue0 - (wfe * yf0 + w0 * ye1) - b * ve0 + s0 + xe0) / t1
+            df1 = (-uf1 - (wfe * ye1 + w1 * yf0) - b * vf1 + s0 + xf1) / t1
+            de1 = (-ue1 - (wfe * yf1 + w1 * ye0) - b * ve1 + s0 + xe1) / t1
+            uf0, ue0, uf1, ue1 = uf0 + H * df0, ue0 + H * de0, uf1 + H * df1, ue1 + H * de1
+            vf0 += H * ((yf0 - vf0) / t2)
+            ve0 += H * ((ye0 - ve0) / t2)
+            vf1 += H * ((yf1 - vf1) / t2)
+            ve1 += H * ((ye1 - ve1) / t2)
+            if record is not None:
+                record.append((max(uf0, 0.0) - max(ue0, 0.0)))
+        self.u = np.array([[uf0, ue0], [uf1, ue1]])
+        self.v = np.array([[vf0, ve0], [vf1, ve1]])
+
     # --- calibration and phase handling ------------------------------------------
     def _free_run(self, seconds: float) -> np.ndarray:
-        out = np.empty(int(seconds / H))
-        for i in range(len(out)):
-            self._euler(0.0)
-            out[i] = self.net[0]
-        return out
+        """Net output of the paretic leg while running without input."""
+        out: list = []
+        self._advance(int(seconds / H), 0.0, out)
+        return np.array(out)
 
     def _to_next_burst(self) -> None:
         """Run until the paretic flexor burst starts (net_P crosses 0 upwards)."""
@@ -400,6 +423,33 @@ class CommissuralNetwork(MatsuokaNetwork):
         self.v = self.v + H * dv
         self.x = x + H * dx
 
+    def _advance(self, n: int, s_extra, record: list | None = None) -> None:
+        """Same equations as _euler in plain floats (see MatsuokaNetwork._advance)."""
+        p, w = self.base, self.cw
+        t1, t2 = self.tau1, self.tau2
+        u, v, x, sf = self.u.tolist(), self.v.tolist(), self.x.tolist(), self.feedback.tolist()
+        ext = np.broadcast_to(np.asarray(s_extra, float), (2, 2)).tolist()
+        g = self.gain.tolist()
+        for _ in range(n):
+            y = [[max(a, 0.0) for a in row] for row in u]
+            nu, nv, nx = [], [], []
+            for i in (0, 1):
+                (uf, ue), (vf, ve), (x0, x1, x2), (yf, ye) = u[i], v[i], x[i], y[i]
+                of, oe = y[1 - i]
+                sf1, sf2 = sf[i]
+                crossed = (-w.v0d * of - w.v0v * max(x1, 0.0) + w.v3 * of - w.v3e * max(x2, 0.0)) * g[i]
+                in_f = crossed + w.g_hip * sf1 - w.g_load * sf2
+                in_e = w.g_load * sf2
+                nu.append([uf + H * ((-uf - p.w_fe * ye - p.beta * vf + p.s + in_f + ext[i][0]) / t1),
+                           ue + H * ((-ue - p.w_fe * yf - p.beta * ve + p.s + in_e + ext[i][1]) / t1)])
+                nv.append([vf + H * ((yf - vf) / t2), ve + H * ((ye - ve) / t2)])
+                nx.append([x0 + H * ((of - x0) / t1), x1 + H * ((max(x0, 0.0) - x1) / t1),
+                           x2 + H * ((oe + sf[1 - i][0] - x2) / t1)])
+            u, v, x = nu, nv, nx
+            if record is not None:
+                record.append(max(u[0][0], 0.0) - max(u[0][1], 0.0))
+        self.u, self.v, self.x = np.array(u), np.array(v), np.array(x)
+
     def set_feedback(self, hip_ext: np.ndarray, load: np.ndarray) -> None:
         """Sensory input per leg [P, N]: hip extension (rad behind vertical) and load (body weights)."""
         w = self.cw
@@ -493,7 +543,7 @@ class CPGWalkParams:
     def replace(self, **kw) -> "CPGWalkParams":
         d = asdict(self)
         d.update(kw)
-        return CPGWalkParams(**d)
+        return type(self)(**d)
 
 
 def smoothstep(x: float) -> float:
@@ -721,7 +771,7 @@ _NETWORK_CACHE: dict = {}
 
 def make_network(p: CPGWalkParams) -> MatsuokaNetwork:
     """The rhythm generator for a parameter set: Phase 2 Matsuoka coupling or commissural.
-    Calibrating the period takes a few seconds, so calibrated networks are cached and copied."""
+    Calibrating the period takes a moment, so calibrated networks are cached and copied."""
     import copy
     mp = MatsuokaParams(p.tau1, p.tau2, p.w_fe, p.beta, p.s)
     if p.coupling == "commissural":
@@ -731,7 +781,7 @@ def make_network(p: CPGWalkParams) -> MatsuokaNetwork:
     else:
         key = ("matsuoka", astuple(mp), p.w_lr, p.w_n_to_p, p.w_p_to_n, p.period)
         make = lambda: MatsuokaNetwork(mp, w_lr=p.w_lr, period=p.period,  # noqa: E731
-                                       w_n_to_p=p.w_n_to_p, w_p_to_n=p.w_p_to_n)
+                                  w_n_to_p=p.w_n_to_p, w_p_to_n=p.w_p_to_n)
     if key not in _NETWORK_CACHE:
         if len(_NETWORK_CACHE) > 64:
             _NETWORK_CACHE.clear()

@@ -7,12 +7,16 @@ What it does, in order:
   2. Runs all the tests (Phase 1 and Phase 2).
   3. Oscillator: the dissertation's Matsuoka oscillator on its own, the coupled left/right
      network (always settles in anti-phase), and the period calibration. -> oscillator.png
-  4. (only if TUNE = True) searches for better CPG parameters and saves them to
-     results\\phase2\\cpg_params.json. The tuned set is already included, so this is optional.
+  4. (only if TUNE = True) searches for better CPG parameters and saves them over the walker's
+     parameter file in results\\phase2\\. The tuned set is already included, so this is optional.
   5. Walk: EPISODES episodes of 20 s on flat ground from random starts, logged and plotted.
   6. Stability: survival, torso sway, stride variability, and a push test.
   7. Speed and energy: the stride period is varied; speed and cost of transport are measured.
-  8. Results table, then PASS or FAIL for each step.
+  8. Human-gait check (3D walker): 29 measures against 118 healthy adults.
+  9. Results table, then PASS or FAIL for each step.
+
+WALKER = "3d" is the human-like walker on the 3D body (the default since the re-tune towards human
+gait). WALKER = "2d" is the original Phase 2 walker on the 2D body, kept as the baseline.
 
 Raw logs go to logs\\phase2\\; the results table and plots are also copied to results\\phase2\\.
 Pass criteria: no falls in any 20 s episode, average speed at least 0.5 m/s.
@@ -20,19 +24,22 @@ Pass criteria: no falls in any 20 s episode, average speed at least 0.5 m/s.
 from _runner import start
 
 # ---------------- settings: edit these, then press Run ----------------
+WALKER = "3d"            # "3d" = human-like walker, "2d" = the original Phase 2 walker
 SUBJECT = 2              # patient 1-50 (sets body size and mass)
 EPISODES = 5             # walking episodes of 20 s each, from different random starts
 RUN_TESTS = True
-TUNE = False             # True = re-tune the CPG first (about 20-40 minutes)
-TUNE_ROUNDS = 10         # refinement rounds when TUNE = True
-PUSH_TEST = True         # push test (about 1-2 minutes)
+TUNE = False             # True = re-tune the CPG first (3d: 1-2 hours, 2d: 20-40 minutes)
+TUNE_ROUNDS = 10         # 2d refinement rounds when TUNE = True (3d always uses 200)
+PUSH_TEST = True         # push test (about 2-4 minutes)
 SPEED_SWEEP = True       # speed / energy sweep (about 1 minute)
+HUMAN_CHECK = True       # measure the 3d walker against healthy gait (about 1-2 minutes)
 SAVE_VIDEO = False       # True = also save logs\phase2\cpg_walk.mp4 (10 s clip)
 OPEN_PLOTS = True        # open the PNGs when done
 WATCH_LIVE_AT_END = False  # True = open the MuJoCo viewer and watch it walk
 # ----------------------------------------------------------------------
 
-PARAMS = "results/phase2/cpg_params.json"
+PARAMS = "results/phase2/cpg3d_params.json" if WALKER == "3d" else "results/phase2/cpg_params.json"
+RHYTHM = "human" if WALKER == "3d" else "matsuoka"
 MIN_SPEED = 0.5
 
 
@@ -48,6 +55,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     PLOTS = [out / "oscillator.png", out / "walk" / "cpg_timing.png", out / "walk" / "stick_figures.png",
              out / "walk" / "episode_0000.png", out / "speed_energy.png"]
+    if WALKER == "3d" and HUMAN_CHECK:
+        PLOTS += [out / "human" / "curves.png", out / "human" / "footprints.png"]
     results: list[tuple[str, bool, str]] = []
 
     def step(title, fn):
@@ -85,7 +94,11 @@ def main():
 
     step("3. Matsuoka oscillator and left/right coupling", lambda: evaluate("oscillator"))
 
-    if TUNE:
+    if TUNE and WALKER == "3d":
+        step("4. Tune CPG parameters towards human gait", lambda: run_experiment(
+            "cpg_tune_human", to_args(subject=SUBJECT, start=PARAMS, random=0, generations=200, sigma=0.08,
+                                      coupling=json.loads((ROOT / PARAMS).read_text())["coupling"], out=PARAMS)))
+    elif TUNE:
         step("4. Tune CPG parameters", lambda: run_experiment(
             "cpg_tune", to_args(subject=SUBJECT, start=PARAMS, random=40, generations=TUNE_ROUNDS, out=PARAMS)))
 
@@ -103,9 +116,13 @@ def main():
     if SPEED_SWEEP:
         step("7. Speed and energy sweep", lambda: evaluate("speed"))
 
+    if WALKER == "3d" and HUMAN_CHECK:
+        step("8. Human-gait check", lambda: run_experiment("cpg_human_eval", to_args(
+            params=PARAMS, seeds=5, out=str(out / "human")) + ["--only", "bands"]))
+
     if SAVE_VIDEO:
         step("Video", lambda: run_experiment("rollout", to_args(
-            subject=SUBJECT, controller="cpg", rhythm="matsuoka", cpg_params=PARAMS, episodes=1,
+            subject=SUBJECT, controller="cpg", rhythm=RHYTHM, cpg_params=PARAMS, episodes=1,
             seconds=10, camera="wide", video=str(out / "cpg_walk.mp4"), out=str(out / "video_log"))))
 
     def table():
@@ -128,6 +145,13 @@ def main():
         if s:
             rows += [("Largest forward push survived", f"{s['max_push_forward_N']:.0f} N for 0.1 s"),
                      ("Largest backward push survived", f"{s['max_push_backward_N']:.0f} N for 0.1 s")]
+        if "max_push_left_N" in s:
+            rows.append(("Largest sideways push survived (left / right)",
+                         f"{s['max_push_left_N']:.0f} / {s['max_push_right_N']:.0f} N for 0.1 s"))
+        human = out / "human" / "results.json"
+        if WALKER == "3d" and HUMAN_CHECK and human.exists():
+            h = json.loads(human.read_text())["bands"]["Human-like (3D)"]
+            rows.append(("Healthy-gait measures in range", f"{h['bands_met']} of {h['bands_measured']}"))
         ok = [x for x in sp if not x["fell"]]
         if ok:
             rows.append(("Speed range from the period sweep",
@@ -138,11 +162,11 @@ def main():
         print("\n".join(lines))
         (out / "phase2_results.txt").write_text("\n".join(lines) + "\n")
         print(f"\nsaved {out / 'phase2_results.txt'} and {out / 'phase2_results.json'}")
-    step("8. Results", table)
+    step("9. Results", table)
 
     if WATCH_LIVE_AT_END:
         step("Live viewer (close the window to finish)", lambda: run_experiment("rollout", to_args(
-            subject=SUBJECT, controller="cpg", rhythm="matsuoka", cpg_params=PARAMS, episodes=1,
+            subject=SUBJECT, controller="cpg", rhythm=RHYTHM, cpg_params=PARAMS, episodes=1,
             live=True, out=str(out / "live"))))
 
     def keep():

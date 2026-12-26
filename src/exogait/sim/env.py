@@ -149,9 +149,10 @@ class ExoGaitEnv(gym.Env):
             raise ValueError("The exoskeleton and weakness options need model='human'.")
         if dims not in (2, 3):
             raise ValueError("dims must be 2 or 3")
-        if dims == 3 and (model != "stick" or controller != "rl_only"):
-            raise NotImplementedError("dims=3 works with model='stick' and controller='rl_only' for now; "
-                                      "the 3D CPG walker is being added")
+        if dims == 3 and (model != "stick" or not (controller == "rl_only"
+                                                   or (controller == "cpg" and rhythm == "human"))):
+            raise NotImplementedError("dims=3 needs model='stick' and controller 'rl_only', or 'cpg' with "
+                                      "rhythm='human' (the other rhythms have no sideways control)")
         self.ref = reference or get_reference(subject, mirror=mirror)
         if self.ref.body is None:
             raise ValueError("Reference has no body model; re-export the references.")
@@ -312,6 +313,7 @@ class ExoGaitEnv(gym.Env):
         elif self.uses_rhythm and hasattr(self.rhythm, "initial_pose"):
             # A CPG starts from its own state: put the body in the matching pose.
             q0, v0 = self.rhythm.initial_pose()
+            q0 = np.concatenate([q0, np.zeros(self.n_act - len(q0))])     # 3D: legs hang straight down
             self.data.qpos[self.qj] = q0 + self.np_random.normal(0, self.init_noise, self.n_act)
             self.data.qvel[self.qj] = self.np_random.normal(0, self.init_noise, self.n_act)
             self.data.qvel[0] = v0
@@ -398,7 +400,7 @@ class ExoGaitEnv(gym.Env):
                     self.task.peak_load = np.maximum(self.task.peak_load, self.task.foot_loads())
         for _ in range(self.frame_skip if chunk == 1 else 0):
             if self.torque_mode:   # the CPG's joint PID runs at the physics rate
-                self.data.ctrl[:self.n_act] = np.clip(self.rhythm.torques(self), self._ctrl_lo, self._ctrl_hi)
+                self.data.ctrl[:self.n_act] = np.minimum(np.maximum(self.rhythm.torques(self), self._ctrl_lo), self._ctrl_hi)
             if self._push_steps > 0:
                 self.data.xfrc_applied[self._torso_body, :3] = self._push
                 self._push_steps -= 1
@@ -577,6 +579,18 @@ class ExoGaitEnv(gym.Env):
                 or (self.dims == 3 and abs(q[self.ix["roll"]]) > FALL_ROLL_RAD)):
             return True
         return bool(self._ground_contacts(3))
+
+    def foot_load(self, leg: str) -> float:
+        """Load on one foot in body weights (sum of contact normal forces; from the sole's touch
+        sensor in 3D). Much cheaper than foot_grf, so controllers can read it at 1 kHz."""
+        d, load = self.data, 0.0
+        if self.dims == 3:
+            return float(d.sensordata[0 if leg == "P" else 1]) / (self.mass * G)
+        for i, _ in self._ground_contacts(0 if leg == "P" else 1):
+            adr = d.contact.efc_address[i]
+            if adr >= 0:                       # pyramidal cone: the edge forces add up to the normal force
+                load += d.efc_force[adr:adr + 4].sum()
+        return float(load) / (self.mass * G)
 
     def _foot_contact(self, leg: str) -> bool:
         return bool(self._ground_contacts(0 if leg == "P" else 1))
