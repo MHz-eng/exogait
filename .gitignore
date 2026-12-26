@@ -32,3 +32,9 @@ MUJOCO_LOG.TXT
 !results/phase2/cpg3d_params*.json
 !results/phase2/human/
 !results/phase2/human/**
+!results/phase4/policy_flat/
+!results/phase4/policy_flat/*
+!results/phase4/policy_hybrid/
+!results/phase4/policy_hybrid/*
+!results/phase4/eval/
+!results/phase4/eval/*

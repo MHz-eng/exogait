@@ -24,7 +24,7 @@ controller  where the joint targets come from:
               joint PID at 1 kHz, so the human joint actuators switch from
               position servos to torque motors.
     "hybrid"  with rhythm="human", dims=3 (Phase 4): the CPG walks and the policy adjusts its
-              parameters (16 offsets, see sim/hybrid3d.py). With rhythm="reference_playback"
+              parameters (17 offsets, see sim/hybrid3d.py). With rhythm="reference_playback"
               (Phase 1 placeholder): recorded gait + policy residual, like "rl".
 terrain     "flat"; with dims=3 also a terrain family ("slope", "side", "rough", "obstacles", "waves",
             "steps", "mixed": a random course at terrain_level every episode) or "train_mix" (the

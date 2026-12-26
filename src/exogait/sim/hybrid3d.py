@@ -28,6 +28,7 @@ from .walk3d import WalkTask3D
 # name: (offset at |action| = 1, one value per leg?, group for ablations)
 ACTIONS = {
     "tempo": (0.35, False, "rhythm"),
+    "landing": (0.60, False, "rhythm"),
     "lean": (0.25, False, "posture"),
     "thigh": (0.35, True, "swing"),
     "knee_swing": (0.50, True, "swing"),

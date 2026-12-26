@@ -52,6 +52,7 @@ from .cpg import CPGWalkParams, make_network, smoothstep
 G = 9.81
 REAL_SWING_S = 0.10     # airborne this long = a swing, so the next contact is a heel strike
 ABD_LIMITS = (-0.25, 0.45)
+MIN_LANDING = 0.15      # swing progress: any contact before this is a toe scuff, whatever `landing` says
 COP_LIMIT = 0.025       # m, how far the ankle may shift the centre of pressure sideways
 
 
@@ -115,6 +116,8 @@ class Modulation:
     spinal rhythm and the reflexes still decide when each muscle group acts.
     """
     tempo: float = 0.0          # relative speed of the rhythm: 0.2 = 20 % faster
+    landing: float = 0.0        # how far through its swing a leg must be before a touchdown ends the swing
+                                # (offset on min_swing; negative = accept early landings, e.g. uphill)
     lean: float = 0.0           # trunk lean (rad, + forward)
     thigh: list = field(default_factory=lambda: [0.0, 0.0])      # swing thigh target: step length
     knee_swing: list = field(default_factory=lambda: [0.0, 0.0])    # early swing knee flexion: foot clearance
@@ -246,7 +249,8 @@ class HumanCPGWalker:
         # Heel strike late enough in the swing starts that leg's stance on the cycle.
         if p.phase_reset:
             for i in (0, 1):
-                if (net.net[i] > 0 and self.swing[i] and contact[i] and self.swing_progress(i) > p.min_swing):
+                if (net.net[i] > 0 and self.swing[i] and contact[i]
+                        and self.swing_progress(i) > max(MIN_LANDING, p.min_swing + mod.landing)):
                     if self.per_leg:
                         net.reset_leg_to_index(i, net.stance_start[i])
                     else:
