@@ -5,8 +5,7 @@ The RL-only walker (Phase 3) by default, the CPG + RL hybrid (Phase 4) with --ba
     python experiments/train_walk3d.py --out logs/phase3/runs/flat3d --steps 15000000
     python experiments/train_walk3d.py --out logs/phase3/runs/terrain3d --terrain train_mix \
                                        --init logs/phase3/runs/flat3d --steps 20000000
-
-    python experiments/train_walk3d.py --out logs/phase4/runs/flat --steps 2000000 --timestep 0.001 \
+    python experiments/train_walk3d.py --out logs/phase4/runs/flat --steps 3000000 \
                                        --base results/phase2/cpg3d_params_matsuoka.json
 
 --init starts from another run's policy (new run, new curriculum); --resume continues the run in --out.
