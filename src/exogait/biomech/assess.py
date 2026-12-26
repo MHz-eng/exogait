@@ -128,7 +128,22 @@ def assess_trace(tr: dict, rules: BiomechRules = DEFAULT_RULES, skip_s: float = 
     m["knee_swing_peak_deg"] = float(np.degrees(np.median([tr["knee_P"].max(), tr["knee_N"].max()])))
     m["thigh_ext_peak_deg"] = float(np.degrees(np.median([np.percentile(tr[f"thigh_{l}"], 1) for l in "PN"])))
     m["thigh_flex_peak_deg"] = float(np.degrees(np.median([np.percentile(tr[f"thigh_{l}"], 99) for l in "PN"])))
-    m["ankle_pf_peak_deg"] = float(np.degrees(np.median([np.percentile(tr[f"ankle_{l}"], 1) for l in "PN"])))
+    # Push-off is read around toe-off only: the ankle also plantarflexes at landing, and a minimum over
+    # the whole stride would let that pass for a push-off.
+    pf, swing = [], []
+    if np.isfinite(T):
+        w = int(round(0.1 * T / dt))
+        for leg in "PN":
+            a = np.degrees(tr[f"ankle_{leg}"])
+            strikes, toe_offs, _ = ev[leg]
+            for i in toe_offs:
+                nxt = strikes[strikes > i]
+                if i >= w and i + w < len(a):
+                    pf.append(a[i - w:i + w + 1].min())
+                if len(nxt) and nxt[0] > i + w:
+                    swing.append(a[i + w:nxt[0]].max())
+    m["ankle_pf_peak_deg"] = float(np.median(pf)) if pf else np.nan
+    m["ankle_swing_peak_deg"] = float(np.median(swing)) if swing else np.nan
     if "com_z" in tr:       # the centre of mass itself when it was recorded, else the hip height
         tr["torso_height"] = tr["com_z"]
     m["com_excursion_cm"] = float((np.percentile(tr["torso_height"], 99) - np.percentile(tr["torso_height"], 1)) * 100)

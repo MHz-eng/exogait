@@ -74,6 +74,7 @@ class HumanCPGParams(CPGWalkParams):
     kd_ank_st: float = 10.0
     kd_knee_sw: float = 14.0   # swing knee / ankle damping: near critical, so the knee can extend in time
     kd_ank_sw: float = 3.0
+    kd_ank_pre: float = 3.0    # ankle damping during the push-off
     lean: float = 0.0          # forward trunk lean to hold
     # knee yield (biomech.rules): rad per body weight, only in the first 20 % of the stride
     yield_gain: float = 0.26
@@ -346,7 +347,7 @@ class HumanCPGWalker:
                 tau[a + 1] = k * (p.kp[1] * (t[1] + self.knee_yield[i] - qk) - p.kd[1] * dqk)
                 # The stance ankle is damped; the push-off is not, or the damping would eat its power
                 # (the ankle has to turn at about 5 rad/s).
-                kd_a = p.kd_ank_sw if self.preswing_on[i] else p.kd_ank_st
+                kd_a = p.kd_ank_pre if self.preswing_on[i] else p.kd_ank_st
                 tau[a + 2] = k * (p.kp_ank_st * (t[2] - qa) - kd_a * dqa)
                 if self.preswing_on[i]:
                     tau[a] = k * p.hip_pull

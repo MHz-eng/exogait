@@ -91,5 +91,14 @@ not in the bands. The fix is a band for the mean lean, measured in the dataset a
 (a one-piece trunk has no separate thorax): -4.3 to 6.9 deg, median -1.3, in 117 adults. It weighs as much
 as speed and push-off. Both walkers were then tuned again from an upright start.
 
+### A measure that looked at the wrong moment: push-off
+
+The next version scored -8 deg of plantarflexion. The stride curves showed where it came from: the ankle
+dropping just after landing. At toe-off the ankle was still at +4 deg, against -14 deg in healthy adults.
+The measure took the minimum over the whole stride. It is now the minimum within 10 % of the stride either
+side of toe-off (the healthy values stay the same), the ankle angle in swing has its own band, the push-off
+has its own ankle damping (`kd_ank_pre`), and the distance to the whole joint curves weighs more, so one
+good peak cannot stand in for a movement.
+
 The general point: a search meets the measures it is given and pays with the ones it is not given. The band
 table is therefore read together with the figures and the raw logs.

@@ -98,7 +98,9 @@ def _leg(f, S, sid, own, other, both, ev, o, c, leg_length, rate):
         r["knee_lr_peak_deg"], r["knee_lr_peak_time_pct"] = cur["knee"][j], j
         r["knee_swing_peak_deg"] = cur["knee"].max()
         r["thigh_ext_peak_deg"], r["thigh_flex_peak_deg"] = cur["thigh"].min(), cur["thigh"].max()
-        r["ankle_pf_peak_deg"], r["ankle_df_peak_deg"] = cur["ankle"].min(), cur["ankle"][5:60].max()
+        to = int(round(r["stance_pct"]))               # push-off: within 10 % of the stride around toe-off
+        r["ankle_pf_peak_deg"], r["ankle_df_peak_deg"] = cur["ankle"][to - 10:to + 11].min(), cur["ankle"][5:60].max()
+        r["ankle_swing_peak_deg"] = cur["ankle"][to + 10:].max()
         r["hip_add_stance_deg"] = -cur["hip_abd"][:60].min()
         r["hip_abd_swing_deg"] = cur["hip_abd"][55:].max()
         r["trunk_roll_range_deg"], r["pelvis_roll_range_deg"] = np.ptp(cur["trunk_roll"]), np.ptp(cur["pelvis_roll"])

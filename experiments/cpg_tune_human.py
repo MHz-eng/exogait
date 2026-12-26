@@ -53,7 +53,7 @@ RANGES = dict(
     knee_st=(0.0, 0.25), ank_st=(-0.15, 0.2), ank_push=(0.0, 0.9), push_start=(0.4, 0.95),
     cv=(0.0, 0.5), cd=(0.0, 2.0), min_swing=(0.4, 0.95), k_torso=(150.0, 700.0), d_torso=(10.0, 70.0),
     lean=(-0.15, 0.12), preswing=(0.0, 0.4), ank_pre=(0.0, 0.8), k_push=(0.0, 2.0), v_ref=(0.9, 1.4), knee_pre=(0.1, 0.9), hip_pull=(0.0, 60.0),
-    kp_ank_st=(80.0, 450.0), kd_ank_st=(2.0, 30.0), kd_knee_sw=(6.0, 30.0), kd_ank_sw=(1.0, 10.0),
+    kp_ank_st=(80.0, 450.0), kd_ank_st=(2.0, 30.0), kd_knee_sw=(6.0, 30.0), kd_ank_sw=(1.0, 10.0), kd_ank_pre=(0.5, 8.0),
     yield_gain=(0.1, 0.4), yield_decay=(0.05, 0.3), wait_touchdown=(0.0, 0.2), v0=(0.3, 1.2))
 LATERAL_RANGES = dict(
     b_lat=(0.0, 0.08), k_lat=(0.5, 1.5), k_roll=(150.0, 800.0), d_roll=(10.0, 80.0), abd_ff=(0.4, 1.1),
@@ -69,7 +69,7 @@ WEIGHTS = {"knee_at_contact_deg": 2.0, "ankle_pf_peak_deg": 4.0, "ankle_moment_p
            "stride_cv_pct": 1.5, "grf_peak_bw": 1.5, "trunk_lean_deg": 4.0, "knee_lr_peak_time_pct": 0.5, "stance_pct": 0.5,
            "contra_toe_off_pct": 0.5, "lead_load_at_toe_off_bw": 0.5}
 MIN_SCALE = {"flight_pct": 1.0, "rebounds_per_stride": 0.2, "lead_load_at_toe_off_bw": 0.25}
-CURVE_WEIGHT = 1.5
+CURVE_WEIGHT = 4.0          # the whole stride counts, so that one good peak cannot stand in for a movement
 
 
 def make_env(params: HumanCPGParams, dims: int, seconds: float, subject: int = 2, noise: float = 0.02, **kw):
