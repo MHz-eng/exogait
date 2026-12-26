@@ -132,6 +132,7 @@ def assess_trace(tr: dict, rules: BiomechRules = DEFAULT_RULES, skip_s: float = 
     if "com_z" in tr:       # the centre of mass itself when it was recorded, else the hip height
         tr["torso_height"] = tr["com_z"]
     m["com_excursion_cm"] = float((np.percentile(tr["torso_height"], 99) - np.percentile(tr["torso_height"], 1)) * 100)
+    m["trunk_lean_deg"] = float(np.degrees(np.mean(tr["pitch"])))
     m["trunk_pitch_range_deg"] = float(np.degrees(np.percentile(tr["pitch"], 99) - np.percentile(tr["pitch"], 1)))
     return m
 

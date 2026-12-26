@@ -17,7 +17,8 @@ The logarithm keeps one hopeless band from drowning the rest. Inside a band ther
 gain, so the search is not pulled towards one "ideal" number.
 
 Every candidate walks several times per evaluation: plainly, with neural noise on the CPG drive, and
-(from --push-from on) with a push, each from a fresh random start. All candidates of a generation
+(from --push-from on) with a push, each from a fresh random start. A last round with --robust adds
+pushes from any side, a quarter-cycle kick to the rhythm, and a walk on another patient's body. All candidates of a generation
 get the same starts; the next generation gets new ones, so a gait cannot win by suiting one start.
 
 Method: CMA-ES (Hansen 2016), after a random search that only looks for something that walks. The
@@ -51,7 +52,7 @@ RANGES = dict(
     knee_early=(0.6, 1.6), knee_late=(-0.1, 0.25), ank_early=(-0.1, 0.5), ank_late=(-0.15, 0.25),
     knee_st=(0.0, 0.25), ank_st=(-0.15, 0.2), ank_push=(0.0, 0.9), push_start=(0.4, 0.95),
     cv=(0.0, 0.5), cd=(0.0, 2.0), min_swing=(0.4, 0.95), k_torso=(150.0, 700.0), d_torso=(10.0, 70.0),
-    lean=(-0.05, 0.12), preswing=(0.0, 0.4), ank_pre=(0.0, 0.8), k_push=(0.0, 2.0), v_ref=(0.9, 1.4), knee_pre=(0.1, 0.9), hip_pull=(0.0, 60.0),
+    lean=(-0.15, 0.12), preswing=(0.0, 0.4), ank_pre=(0.0, 0.8), k_push=(0.0, 2.0), v_ref=(0.9, 1.4), knee_pre=(0.1, 0.9), hip_pull=(0.0, 60.0),
     kp_ank_st=(80.0, 450.0), kd_ank_st=(2.0, 30.0), kd_knee_sw=(6.0, 30.0), kd_ank_sw=(1.0, 10.0),
     yield_gain=(0.1, 0.4), yield_decay=(0.05, 0.3), wait_touchdown=(0.0, 0.2), v0=(0.3, 1.2))
 LATERAL_RANGES = dict(
@@ -65,7 +66,7 @@ COUPLING_RANGES = {
 # Weights of the bands; landing, push-off and speed count most. Bands not listed weigh 1.
 WEIGHTS = {"knee_at_contact_deg": 2.0, "ankle_pf_peak_deg": 4.0, "ankle_moment_peak": 1.5,
            "knee_lr_peak_deg": 1.5, "double_support_pct": 1.5, "speed_ms": 4.0, "flight_pct": 1.5,
-           "stride_cv_pct": 1.5, "grf_peak_bw": 1.5, "knee_lr_peak_time_pct": 0.5, "stance_pct": 0.5,
+           "stride_cv_pct": 1.5, "grf_peak_bw": 1.5, "trunk_lean_deg": 4.0, "knee_lr_peak_time_pct": 0.5, "stance_pct": 0.5,
            "contra_toe_off_pct": 0.5, "lead_load_at_toe_off_bw": 0.5}
 MIN_SCALE = {"flight_pct": 1.0, "rebounds_per_stride": 0.2, "lead_load_at_toe_off_bw": 0.25}
 CURVE_WEIGHT = 1.5
@@ -146,7 +147,16 @@ def cost(r: dict, dims: int) -> float:
     return float(c)
 
 
-def scenarios(rng, seconds: float, push: bool) -> list[dict]:
+def scenarios(rng, seconds: float, push: bool, robust: bool = False) -> list[dict]:
+    if robust:       # last round: two ordinary walks, two pushes from any side, one rhythm kick, one other body
+        s = [dict(seed=int(rng.integers(1e6)), noise=0.0), dict(seed=int(rng.integers(1e6)), noise=0.05)]
+        for _ in range(2):
+            angle, size = rng.uniform(0, 2 * math.pi), rng.uniform(80.0, 200.0)
+            s.append(dict(seed=int(rng.integers(1e6)), noise=0.0, push=(
+                0.35 * seconds + rng.uniform(0, 1.2), size * math.cos(angle), 0.7 * size * math.sin(angle))))
+        s.append(dict(seed=int(rng.integers(1e6)), noise=0.0, kick_at=0.35 * seconds + rng.uniform(0, 1.2)))
+        s.append(dict(seed=int(rng.integers(1e6)), noise=0.0, subject=int(rng.integers(1, 51))))
+        return s
     s = [dict(seed=int(rng.integers(1e6)), noise=0.0), dict(seed=int(rng.integers(1e6)), noise=0.05)]
     if push:
         f = 100.0 * rng.choice([-1.0, 1.0])
@@ -155,13 +165,19 @@ def scenarios(rng, seconds: float, push: bool) -> list[dict]:
     return s
 
 
+def _disturbed(sc: dict) -> bool:
+    return any(k in sc for k in ("push", "kick_at", "subject"))
+
+
 def _job(a):
     d, sc, dims, seconds, subject = a
     try:
         p = HumanCPGParams(**d).replace(drive_noise=sc["noise"])
-        r = walk(p, dims, sc["seed"], seconds, sc.get("push"), subject)
+        r = walk(p, dims, sc["seed"], seconds, sc.get("push"), sc.get("subject", subject), sc.get("kick_at"))
     except RuntimeError:                          # the oscillator does not oscillate
         return 200.0, 0.0
+    if _disturbed(sc):                            # these walks only have to stay up
+        return 100.0 * (1.0 - r["survival"]), r["survival"]
     return cost(r, dims), r["survival"]
 
 
@@ -220,6 +236,8 @@ def main(argv=None):
     ap.add_argument("--sigma", type=float, default=0.15, help="first step size (share of each range)")
     ap.add_argument("--seconds", type=float, default=10.0)
     ap.add_argument("--push-from", type=int, default=100, help="generation from which pushes are added")
+    ap.add_argument("--robust", action="store_true",
+                    help="final round: every candidate also gets pushes, a rhythm kick and another body")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", type=Path, default=Path("results/phase2/cpg3d_params.json"))
@@ -228,7 +246,8 @@ def main(argv=None):
 
     ranges = {**RANGES, **(LATERAL_RANGES if a.dims == 3 else {}), **COUPLING_RANGES[a.coupling]}
     base = HumanCPGParams.load(a.start) if a.start else HumanCPGParams()
-    base = base.replace(coupling=a.coupling, drive_noise=0.0)
+    base = base.replace(coupling=a.coupling, drive_noise=0.0,
+                        tuned_height=make_env(base, a.dims, 1.0, a.subject).h0)
     names, lo, hi = list(ranges), np.array([r[0] for r in ranges.values()]), np.array([r[1] for r in ranges.values()])
     to_params = lambda x: {**asdict(base), **dict(zip(names, (lo + np.asarray(x) * (hi - lo)).tolist()))}
     x_base = np.clip((np.array([getattr(base, k) for k in names]) - lo) / (hi - lo), 0, 1)
@@ -239,7 +258,11 @@ def main(argv=None):
     def evaluate(X, scen, seconds):
         jobs = [(to_params(x), s, a.dims, seconds, a.subject) for x in X for s in scen]
         r = np.array(pool.map(_job, jobs, chunksize=1)).reshape(len(X), len(scen), 2)
-        return r[:, :, 0].mean(1), r[:, :, 1].mean(1)
+        # Gait is judged on the undisturbed walks and staying up on the disturbed ones. Judging the gait
+        # during a push or kick too makes looking human and staying up compete.
+        hit = np.array([_disturbed(s) for s in scen])
+        f = r[:, ~hit, 0].mean(1) + (r[:, hit, 0].mean(1) if hit.any() else 0.0)
+        return f, r[:, :, 1].mean(1)
 
     x0 = x_base
     if a.random:
@@ -267,7 +290,7 @@ def main(argv=None):
 
     for g in range(a.generations):
         X = es.ask()
-        f, s = evaluate(X, scenarios(rng, a.seconds, g >= a.push_from), a.seconds)
+        f, s = evaluate(X, scenarios(rng, a.seconds, g >= a.push_from, a.robust), a.seconds)
         es.tell(X, f)
         log.append({"gen": g + 1, "best": float(f.min()), "median": float(np.median(f)),
                     "survival": float(np.mean(s)), "sigma": es.sigma, "s": round(time.time() - t0)})

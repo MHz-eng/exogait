@@ -12,6 +12,7 @@ Parts (--only picks some):
   push        largest push survived (0.1 s on the trunk, 3 starts x 2 moments in the stride):
               forward, backward, and to each side
   ablation    what each part is for: the 3D walker with one part switched off, not re-tuned
+  bodies      the same parameters on the body sizes of all 50 patients, one walk each -> bodies.csv
 Everything also goes to results.json.
 """
 from __future__ import annotations
@@ -86,6 +87,8 @@ def old_walk(seed, seconds, noise=0.0, push=None, kick_at=None, keep_trace=False
 def _run(job: dict) -> dict:
     kw = dict(seed=job["seed"], seconds=job.get("seconds", 20.0), push=job.get("push"),
               kick_at=job.get("kick_at"), keep_trace=job.get("trace", False))
+    if job.get("subject"):
+        kw["subject"] = job["subject"]
     if job["walker"] == "old":
         r = old_walk(noise=job.get("noise", 0.0), **kw)
     else:
@@ -262,9 +265,29 @@ def part_ablation(pool, a, out: Path) -> dict:
     return res
 
 
+def part_bodies(pool, a, out: Path) -> dict:
+    """Same controller, other patients: only the body's height, leg length and mass change."""
+    from exogait.sim.env import ExoGaitEnv
+    jobs = [dict(walker="new", params=str(a.params), seed=6000 + s, subject=s) for s in range(1, 51)]
+    rs, rows = pool.map(_run, jobs, chunksize=1), []
+    for r in rs:
+        env = ExoGaitEnv(subject=r["job"]["subject"], controller="cpg", rhythm="human", dims=3)
+        rows.append({"subject": r["job"]["subject"], "mass_kg": env.mass, "hip_height_m": env.h0,
+                     "fell": r["fell"], "time_s": r["time_s"], "speed_ms": r["distance_m"] / r["time_s"],
+                     "bands_met": sum(b.check(r["metrics"].get(k, np.nan)) == "ok" for k, b in all_bands().items())})
+    df = pd.DataFrame(rows).round(3)
+    df.to_csv(out / "bodies.csv", index=False)
+    fell = df[df.fell]
+    print(f"falls: {len(fell)} of {len(df)} bodies ({df.mass_kg.min():.0f}-{df.mass_kg.max():.0f} kg)")
+    if len(fell):
+        print(fell.to_string(index=False))
+    return {"falls": len(fell), "bodies": len(df), "bands_met_median": float(df[~df.fell].bands_met.median())}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    parts = {"bands": part_bands, "robustness": part_robustness, "push": part_push, "ablation": part_ablation}
+    parts = {"bands": part_bands, "robustness": part_robustness, "push": part_push, "ablation": part_ablation,
+             "bodies": part_bodies}
     ap.add_argument("--params", type=Path, default=NEW)
     ap.add_argument("--seeds", type=int, default=10)
     ap.add_argument("--only", nargs="*", choices=list(parts))

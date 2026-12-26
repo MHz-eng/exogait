@@ -41,9 +41,8 @@ COL = {"P": "#c0392b", "N": "#2c6fbb"}
 
 
 def load_params(path: Path | None) -> CPGWalkParams:
-    if path and Path(path).exists():
-        return load_walk_params(path)
-    return CPGWalkParams()
+    """The walker's parameters. None = built-in defaults; a missing file is an error, not a silent default."""
+    return load_walk_params(path) if path else CPGWalkParams()
 
 
 def make_env(params, subject=2, seconds=20.0, noise=0.02, **kw):
@@ -321,7 +320,7 @@ def main():
     parts = a.only or ["oscillator", "walk", "stability", "speed"]
     a.out.mkdir(parents=True, exist_ok=True)
     params = load_params(a.params)
-    print(f"parameters: {a.params if a.params.exists() else 'built-in defaults'}")
+    print(f"parameters: {a.params}")
     results_file = a.out / "phase2_results.json"
     results = json.loads(results_file.read_text()) if results_file.exists() else {}
     for part in parts:

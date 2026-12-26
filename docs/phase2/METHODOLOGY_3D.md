@@ -78,3 +78,18 @@ SIMBICON-style forward foot placement, stance hip holding the trunk, joint PD at
 - **Against overfitting**: every generation gets new random starts, half the walks have neural noise on
   the CPG drive, and pushes from random directions and moments are added in the later generations. The final
   tests use starts the tuner never saw.
+- **Last round (`--robust`)**: every candidate walks once with neural noise, takes two pushes of 100-220 N
+  from any side, and gets one quarter-cycle kick to its rhythm. Tuning on plain walks alone gave a gait
+  that looked right and fell when its rhythm was disturbed.
+
+### A measure that was missing: trunk lean
+
+The first tuned walker met 26 of 29 bands and leaned 15 deg forward all the time. The bands limited how
+much the trunk *moves* (range under 8 deg), not how it is *held*, so the search used the lean as free
+propulsion: held upright, the same walker slowed down or fell. It showed up in an ordinary log column,
+not in the bands. The fix is a band for the mean lean, measured in the dataset as the hip-to-shoulder line
+(a one-piece trunk has no separate thorax): -4.3 to 6.9 deg, median -1.3, in 117 adults. It weighs as much
+as speed and push-off. Both walkers were then tuned again from an upright start.
+
+The general point: a search meets the measures it is given and pays with the ones it is not given. The band
+table is therefore read together with the figures and the raw logs.

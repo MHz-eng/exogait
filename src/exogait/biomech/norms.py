@@ -73,6 +73,7 @@ HUMAN_WALKING: dict[str, NormBand] = {
 # data/norms/able_bodied_subjects.csv). The dataset also confirms the textbook bands above.
 HUMAN_WALKING_EXTRA: dict[str, NormBand] = {
     "speed_ms": NormBand(1.0, 1.4, "m/s", "[D]", "comfortable walking speed"),
+    "trunk_lean_deg": NormBand(-4.3, 6.9, "deg", "[D]", "average forward lean of the trunk (hip joint to shoulder)"),
     "ankle_df_peak_deg": NormBand(4.9, 18.3, "deg", "[D]", "shank rolls forward over the standing foot"),
     "ankle_moment_peak": NormBand(1.19, 1.72, "Nm/kg", "[D]", "peak calf (plantarflexor) moment at push-off"),
 }

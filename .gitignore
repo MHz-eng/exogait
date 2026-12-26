@@ -29,3 +29,6 @@ MUJOCO_LOG.TXT
 !results/phase3/policy3d_terrain/*
 !results/phase3/eval3d/
 !results/phase3/eval3d/*
+!results/phase2/cpg3d_params*.json
+!results/phase2/human/
+!results/phase2/human/**

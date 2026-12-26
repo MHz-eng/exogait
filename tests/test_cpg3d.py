@@ -117,3 +117,18 @@ def test_params_file_kinds(tmp_path):
     assert isinstance(p, HumanCPGParams) and p.preswing == 0.17
     old = load_walk_params(PARAMS.with_name("cpg_params.json"))
     assert not isinstance(old, HumanCPGParams)
+
+
+def test_trunk_is_held_upright(walked):
+    """A walker may not lean on gravity for propulsion: the first tuning held 15 deg without a band for it."""
+    assert abs(assess_trace(walked[1])["trunk_lean_deg"]) < 10
+
+
+def test_parameters_scale_with_leg_length():
+    p = HumanCPGParams(tuned_height=0.9, period=1.1, v0=1.0, b_lat=0.03)
+    q = p.for_body(0.9 * 1.21)
+    assert q.period == pytest.approx(1.21) and q.v0 == pytest.approx(1.1) and q.b_lat == pytest.approx(0.0363)
+    # equal Froude number: v^2 / leg length
+    assert q.v0 ** 2 / 1.21 == pytest.approx(p.v0 ** 2)
+    assert p.for_body(0.9) == p
+    assert HumanCPGParams().for_body(1.1) == HumanCPGParams()      # tuned_height 0 = no scaling

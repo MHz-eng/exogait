@@ -69,7 +69,7 @@ def main():
         if a.rhythm == "human":
             cfg["dims"] = 3
         if a.rhythm in ("matsuoka", "human"):
-            cfg["rhythm_kwargs"] = {"params": a.cpg_params if a.cpg_params.exists() else None}
+            cfg["rhythm_kwargs"] = {"params": a.cpg_params}
         name = (f"s{a.subject:02d}_{'mirror' if a.mirror else 'patient'}_{a.model}_{a.controller}"
                 f"{'-' + a.rhythm if a.rhythm != 'reference_playback' else ''}_w{a.weak:g}_exo-{a.exo}")
     phase = "phase3" if a.run else ("phase2" if a.rhythm in ("matsuoka", "human") else "phase1")

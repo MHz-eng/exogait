@@ -91,6 +91,18 @@ class HumanCPGParams(CPGWalkParams):
     d_yaw: float = 6.0
     toe_out: float = 0.09      # ~5 deg
     vy0: float = 0.12          # start: sideways speed towards the standing leg (m/s)
+    # body size
+    tuned_height: float = 0.0  # hip height (m) of the body these numbers were tuned on; 0 = no scaling
+
+    def for_body(self, hip_height: float) -> "HumanCPGParams":
+        """The same gait on longer or shorter legs, by dynamic similarity (equal Froude number, Hof 1996):
+        times and speeds go with the square root of leg length, distances with leg length."""
+        if not self.tuned_height or not hip_height:
+            return self
+        r = hip_height / self.tuned_height
+        s = math.sqrt(r)
+        return self.replace(period=self.period * s, v0=self.v0 * s, v_ref=self.v_ref * s, vy0=self.vy0 * s,
+                            cv=self.cv / s, cd=self.cd / r, b_lat=self.b_lat * r, min_step_width=self.min_step_width * r)
 
 
 class HumanCPGWalker:
@@ -103,6 +115,9 @@ class HumanCPGWalker:
     def __init__(self, reference=None, params: HumanCPGParams | None = None):
         self.ref = reference
         self.p = params or HumanCPGParams()
+        if reference is not None:
+            from ..sim.biped import standing_height
+            self.p = self.p.for_body(standing_height(reference.body))
         self.net = make_network(self.p)
         self.commissural = self.p.coupling == "commissural"
         self.per_leg = self.p.reset_mode == "leg" or self.commissural

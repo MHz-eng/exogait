@@ -56,10 +56,11 @@ def _leg(f, S, sid, own, other, both, ev, o, c, leg_length, rate):
     heel = {k: get(g, "HEE", k) / 1000 for k in "xyz"}
     heel_o = {k: get(n, "HEE", k) / 1000 for k in "xyz"}
     com = {k: get(b, "CentreOfMass", k) / 1000 for k in "xyz"}
-    m = min(len(T), len(heel["x"]), len(com["y"]))
+    shoulder, hip = ({k: get(g, n_, k) / 1000 for k in "xz"} for n_ in ("SHO", "FEP"))
+    m = min(len(T), len(heel["x"]), len(com["y"]), len(shoulder["x"]), len(hip["x"]))
     T = T[:m]
     d = {k: [] for k in ("step_width_cm", "com_lat_range_cm", "com_excursion_cm", "xcom_offset_cm",
-                         "heel_strike_speed_ms", "speed_ms", "min_foot_gap_cm")}
+                         "heel_strike_speed_ms", "speed_ms", "min_foot_gap_cm", "trunk_lean_deg")}
     for i in range(m):
         if not 0.6 < T[i] < 2.5:
             continue
@@ -71,6 +72,9 @@ def _leg(f, S, sid, own, other, both, ev, o, c, leg_length, rate):
         y = com["y"][i]
         drift = np.linspace(y[0], y[-1], len(y))
         d["com_lat_range_cm"].append(np.ptp(y - drift) * 100)
+        # trunk lean, hip joint to shoulder: comparable with a one-piece trunk
+        d["trunk_lean_deg"].append(np.degrees(np.arctan2(fwd * np.nanmean(shoulder["x"][i] - hip["x"][i]),
+                                                         np.nanmean(shoulder["z"][i] - hip["z"][i]))))
         d["com_excursion_cm"].append(np.ptp(com["z"][i]) * 100)
         # sideways distance from the extrapolated centre of mass to the foot at heel strike
         vy = (y[30] - y[0]) / (30 * dt)
@@ -79,7 +83,6 @@ def _leg(f, S, sid, own, other, both, ev, o, c, leg_length, rate):
         k = max(2, int(round(0.02 / dt)))
         d["heel_strike_speed_ms"].append(-(heel["z"][i, -1] - heel["z"][i, -1 - k]) / (k * dt))
         d["min_foot_gap_cm"].append(np.nanmin(side * (heel["y"][i] - heel_o["y"][i])) * 100)
-        _ = fwd
     with np.errstate(all="ignore"):
         cur = {k: np.nanmean(v, axis=0)[::10] for k, v in a.items()}
         r = {k: float(np.nanmedian(v)) if len(v) else np.nan for k, v in d.items()}
