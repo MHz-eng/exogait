@@ -116,56 +116,27 @@ def walk_course(spec, kind="flat", difficulty=0.0, course_seed=0, seed=START_SEE
 
 
 def gait_trace(spec, seed=START_SEED, seconds=SECONDS) -> tuple[dict, bool]:
-    """Level walking sampled at 1 kHz, in the format of exogait.biomech.assess_trace, plus 3D signals."""
+    """Level walking sampled at 1 kHz with the project's shared recorder, for exogait.biomech.assess_trace."""
+    from exogait.biomech.record import TraceRecorder
     ctl, env = _controller(spec), _env(spec, seconds, "flat")
-    keys = ("t", "load_P", "load_N", "hip_P", "hip_N", "knee_P", "knee_N", "ankle_P", "ankle_N", "abd_P", "abd_N",
-            "heel_z_P", "heel_z_N", "heel_y_P", "heel_y_N", "torso_height", "pitch", "roll", "yaw", "x", "y")
-    rows, ix, mg = [], env.ix, env.mass * 9.81
-
-    def hook(e):
-        q, s = e.data.qpos, e.data.site_xpos
-        hp, hn = s[e._heel["P"]], s[e._heel["N"]]
-        j = q[e.qj]
-        rows.append((e.data.time, e.foot_grf("P")[2] / mg, e.foot_grf("N")[2] / mg, j[0], j[3], j[1], j[4], j[2], j[5],
-                     j[6], j[9], hp[2], hn[2], hp[1], hn[1], e.torso_height, q[ix["pitch"]], q[ix["roll"]],
-                     q[ix["yaw"]], q[ix["x"]], q[ix["y"]]))
-
-    env.substep_hook = hook
-    try:
-        obs, _ = env.reset(seed=seed)
-        while True:
-            obs, _, term, trunc, _ = env.step(ctl.act(obs))
-            if term or trunc:
-                break
-    finally:
-        env.substep_hook = None
-    tr = dict(zip(keys, np.array(rows).T))
-    for leg in "PN":
-        tr[f"thigh_{leg}"] = tr[f"hip_{leg}"] - tr["pitch"]
-        tr[f"heel_vz_{leg}"] = np.gradient(tr[f"heel_z_{leg}"], tr["t"])
+    rec = TraceRecorder(env)
+    obs, _ = env.reset(seed=seed)
+    while True:
+        obs, _, term, trunc, _ = env.step(ctl.act(obs))
+        if term or trunc:
+            break
+    tr = rec.trace()
+    rec.detach()
     return tr, bool(term)
 
 
 def gait_metrics(spec, seed) -> dict:
-    """The human-band measures plus sideways ones."""
+    """Every measure in the shared rule book for one level walk."""
     from exogait.biomech import assess_trace
     tr, fell = gait_trace(spec, seed)
     m = {k: v for k, v in assess_trace(tr).items() if np.isscalar(v)}
-    late = tr["t"] > 2.0
-    both = late & (tr["load_P"] > 0.02) & (tr["load_N"] > 0.02)
-    width = np.abs(tr["heel_y_P"] - tr["heel_y_N"])
-    m.update(fell=fell, seed=seed, speed_mps=float(tr["x"][-1] / tr["t"][-1]),
-             step_width_cm=float(np.median(width[both]) * 100) if both.any() else np.nan,
-             sway_cm=float(np.ptp(tr["y"][late] - _smooth(tr["y"][late], 1200)) * 100) if late.sum() > 2400 else np.nan,
-             trunk_lean_deg=float(np.degrees(tr["pitch"][late].mean())) if late.any() else np.nan,
-             roll_range_deg=float(np.degrees(np.ptp(tr["roll"][late]))) if late.any() else np.nan)
+    m.update(fell=fell, seed=seed, speed_ms=float(tr["x"][-1] / tr["t"][-1]))
     return m
-
-
-def _smooth(v, n):
-    """Moving average with the edges held (removes slow drift from the sway)."""
-    k = np.ones(n) / n
-    return np.convolve(np.pad(v, (n // 2, n - 1 - n // 2), mode="edge"), k, mode="valid")
 
 
 # --- parts ----------------------------------------------------------------------------------
@@ -225,16 +196,15 @@ def part_push(pool, specs) -> pd.DataFrame:
 
 # --- tables and figures -----------------------------------------------------------------------
 def gait_table(df: pd.DataFrame) -> str:
-    from exogait.biomech import HUMAN_WALKING, band_table
+    from exogait.biomech import band_table
+    from exogait.biomech.assess import all_bands
+    bands = {k: b for k, b in all_bands().items() if k in df}
     names = list(dict.fromkeys(df.controller))
     mean = {c: df[df.controller == c].mean(numeric_only=True).to_dict() for c in names}
-    lines = [band_table(mean, [k for k in HUMAN_WALKING if k in df])]
-    for key, unit, human in (("trunk_lean_deg", "deg", "-4.3 to 6.9"),
-                             ("step_width_cm", "cm", "11 to 23"), ("sway_cm", "cm", "-"),
-                             ("roll_range_deg", "deg", "0 to 10"), ("speed_mps", "m/s", "1 to 1.4")):
-        lines.append(f"| {key} ({unit}) | {human} | " + " | ".join(f"{mean[c][key]:.2f}" for c in names) + " |")
+    inside = [f"{sum(b.check(mean[c][k]) == 'ok' for k, b in bands.items())}/{len(bands)}" for c in names]
     falls = [f"{int(df[df.controller == c].fell.sum())}/{int((df.controller == c).sum())}" for c in names]
-    return "\n".join(lines + ["| falls | 0 | " + " | ".join(falls) + " |"])
+    return "\n".join([band_table(mean, list(bands)), "| measures inside the human range | | " + " | ".join(inside) + " |",
+                      "| falls | 0 | " + " | ".join(falls) + " |"])
 
 
 def terrain_table(df: pd.DataFrame) -> str:

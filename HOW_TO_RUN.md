@@ -73,19 +73,23 @@ biomechanics rules) and scores each against human walking at 1 kHz: flight, foot
 support, impact, knee at heel strike, push-off, CoM bounce. About 4 minutes. Table and figures go to
 `results\biomech\`; the reasoning is in `docs\biomech\README.md`.
 
-## Phase 3: the RL-only walking controller
+## Phase 3: the RL-only walking controller (3D, on terrain)
 
-Open **`scripts\run_phase3.py`** and press Run. A trained policy is already included
-(`results\phase3\policy\`), so by default it does not train: it runs the tests, shows the learning
-curve, walks the policy for 10 x 20 s from starts it never trained on, walks the Phase 2 CPG from the
-same starts with the same measurements, runs the same push test on both, prints a table of RL only
-next to CPG only, then says PASS or FAIL for each step. Takes about 3-5 minutes. Raw logs go to `logs\phase3\`, the table and plots to `results\phase3\`.
+Open **`scripts\run_phase3.py`** and press Run. Two trained policies are included, so by default it does not
+train: `results\phase3\policy3d_terrain\` learned on slopes, side slopes, uneven ground and obstacles, and
+`results\phase3\policy3d_flat\` had the same amount of training on level ground only. It runs the tests,
+measures the gait of both against healthy adults, sends them (and the two Phase 2 CPG walkers) over the same
+terrain courses, including three kinds of ground nobody trained on, pushes them, and raises the difficulty
+until they fall. With everything on it can take an hour on a laptop; for a quick look set `COMPARE_CPG = False`
+and `SWEEP = False`. Tables and plots go to `results\phase3\eval3d\`, raw output to `logs\phase3\eval3d\`.
 
-To train your own policy, set `TRAIN = True` at the top. Training runs go to `logs\phase3\runs\`
-and the finished policy replaces the one in `results\phase3\policy\`. On a laptop CPU it takes
-roughly 30-60 minutes for the default 1.5 M steps (38 minutes on a 4-core cloud machine).
-You can stop it any time (■ button): what it has learned so far is saved and tested. Watch training live with `scripts\tools\run_tensorboard.py`, and watch the policy
-walk with **`scripts\tools\run_walk_rl.py`**.
+**Watch it walk:** open `scripts\tools\run_walk_3d.py`, choose the terrain and difficulty at the top, press Run.
+
+**Train your own:** set `TRAIN = True` (several hours). You can stop it any time with the ■ button; what it has
+learned so far is saved. Methods and reasons: `docs\phase3\METHODS.md`.
+
+The earlier 2D walker (16 December, level ground only) is in `scripts\tools\run_phase3_2d.py`, its policy in
+`results\phase3\policy\`; watch it with `scripts\tools\run_walk_rl.py`.
 
 ## The extra scripts in `scripts\tools\`
 
@@ -94,7 +98,9 @@ walk with **`scripts\tools\run_walk_rl.py`**.
 | `run_walk_cpg.py` | Watch the CPG walk in the MuJoCo viewer (3D walker by default), or save a video. |
 | `run_cpg_coupling.py` | Left/right coupling study: baseline vs tuned w_lr vs commissural CPG (5-10 min). |
 | `run_biomech_analysis.py` | Scores the CPG walker against human gait biomechanics and tests the biomechanics rules (4 min). |
-| `run_walk_rl.py` | Watch the Phase 3 RL-only policy walk in the MuJoCo viewer, or save a video. |
+| `run_walk_3d.py` | Watch the 3D walker on any terrain in the MuJoCo viewer, or save a video. |
+| `run_phase3_2d.py` | The earlier 2D RL-only walker on level ground: tests, comparison with the 2D CPG, optional training. |
+| `run_walk_rl.py` | Watch the earlier 2D RL-only policy walk in the MuJoCo viewer, or save a video. |
 | `run_human_gait_check.py` | Measures the 3D walker against healthy gait, noise, pushes, and with parts switched off (5-10 min). |
 | `run_tune_cpg3d.py` | Tunes the 3D walker towards healthy gait (1-2 hours). A tuned set is already included. |
 | `run_tune_cpg.py` | Re-tunes the original 2D walker (20-40 min). A tuned set is already in `results\phase2\`. |

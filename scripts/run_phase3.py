@@ -14,11 +14,12 @@ What it does, in order:
   1. Checks the setup.
   2. Runs all the tests.
   3. (only if TRAIN = True) trains both policies again. The old ones are kept as *_previous.
-  4. Gait on level ground, measured at 1 kHz against human walking.         -> gait_table.md
+  4. Gait on level ground, 31 measures at 1 kHz against healthy adults.     -> gait_table.md
   5. Terrain test: 8 kinds of ground at two difficulties, COURSES courses each. Three kinds (waves, steps,
      mixed) were never used in training.                                    -> terrain_table.md
   6. Push test: forward, backward, left, right.                             -> push.csv
   7. Success against difficulty, up to 1.5 times the hardest training ground. -> sweep.png
+With COMPARE_CPG = True the two Phase 2 CPG walkers (never tuned on terrain) take the same tests.
 
 Raw output goes to logs\\phase3\\eval3d\\; tables and plots are copied to results\\phase3\\eval3d\\.
 The 2D walker from 16 December is still there: scripts\\tools\\run_phase3_2d.py.
@@ -37,6 +38,7 @@ COURSES = 20             # courses per kind and difficulty in the terrain test
 SWEEP = True             # success against difficulty (the longest step)
 SWEEP_COURSES = 10
 PUSH_TEST = True
+COMPARE_CPG = True       # the Phase 2 CPG walkers on the same courses (about doubles the time)
 OPEN_PLOTS = True
 # ----------------------------------------------------------------------
 
@@ -101,9 +103,11 @@ def main():
         step("3b. Train on terrain", lambda: train_one(
             runs / "terrain3d", TERRAIN, steps=TERRAIN_STEPS, terrain="train_mix", init=str(runs / "flat3d")))
 
+    cpg = ["CPG human-like=cpg3d_policy:cpg3d", "CPG sturdy=cpg3d_policy:cpg3d_sturdy"] if COMPARE_CPG else []
+
     def evaluate(part, **extra):
         run_experiment("walk3d_eval", ["--controllers", f"RL trained flat={ROOT / FLAT}",
-                                       f"RL trained on terrain={ROOT / TERRAIN}", "--only", part,
+                                       f"RL trained on terrain={ROOT / TERRAIN}", *cpg, "--only", part,
                                        *to_args(out=str(out), **extra)])
 
     step("4. Gait on level ground against human walking", lambda: evaluate("gait", seeds=EPISODES))
