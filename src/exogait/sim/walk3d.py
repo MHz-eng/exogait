@@ -21,7 +21,7 @@ from __future__ import annotations
 import mujoco
 import numpy as np
 
-from ..biomech.norms import HUMAN_WALKING
+from ..biomech.norms import HUMAN_WALKING, HUMAN_WALKING_EXTRA, HUMAN_WALKING_LATERAL
 
 G = 9.81
 N_ACT = 12       # P hip, knee, ankle; N hip, knee, ankle; P abd, rot, inv; N abd, rot, inv
@@ -80,7 +80,7 @@ WEIGHTS = {
     "push_off": -10.0,   # as a foot leaves the ground: ankle outside 12-25 deg of plantarflexion (rad)
     "toes_up": -3.0,     # ankle of a foot in the air pulled up beyond 9 deg (rad)
     "hip_back": -3.0,    # thigh further back than 25 deg (rad)
-    "width": -30.0,      # at touchdown: step width outside 0.11-0.23 m (m)
+    "width": -30.0,      # at touchdown: step width outside the human band, 3-11 cm (m)
     "land_speed": -4.0,  # at touchdown: foot coming down faster than 0.5 m/s (m/s)
     "impact": -2.0,      # foot load above the human peak (body weights), highest value in the control step
     "crouch": -1.0,      # stance knee flexed beyond the loading-response band (rad)
@@ -100,9 +100,9 @@ DOUBLE_SUPPORT_MAX = 0.15        # s; about 12 % of a stride at each step
 KNEE_YIELD = (8 * _RAD, 18 * _RAD)   # loading response: ~5 deg at contact to 15-20 deg
 YIELD_WINDOW = 0.2               # s after touchdown
 PUSH_OFF = (-25 * _RAD, -12 * _RAD)
-TOES_UP_MAX = 9.0 * _RAD         # 95th percentile of healthy adults in swing (project's able-bodied dataset)
+TOES_UP_MAX = HUMAN_WALKING_EXTRA["ankle_swing_peak_deg"].hi * _RAD
 THIGH_BACK_MAX = -HUMAN_WALKING["thigh_ext_peak_deg"].lo * _RAD
-STEP_WIDTH = (0.11, 0.23)       # 17 +- 3 cm in healthy adults (Herssens et al. 2020), +-2 SD
+STEP_WIDTH = (HUMAN_WALKING_LATERAL["step_width_cm"].lo / 100, HUMAN_WALKING_LATERAL["step_width_cm"].hi / 100)
 
 
 def outside(v: float, lo: float, hi: float) -> float:
