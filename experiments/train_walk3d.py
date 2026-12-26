@@ -1,8 +1,13 @@
-"""Train the RL-only walker on the 3D body with PPO: level ground first, then randomised terrain.
+"""Train a walker on the 3D body with PPO: level ground first, then randomised terrain.
+
+The RL-only walker (Phase 3) by default, the CPG + RL hybrid (Phase 4) with --base <CPG parameter file>.
 
     python experiments/train_walk3d.py --out logs/phase3/runs/flat3d --steps 15000000
     python experiments/train_walk3d.py --out logs/phase3/runs/terrain3d --terrain train_mix \
                                        --init logs/phase3/runs/flat3d --steps 20000000
+
+    python experiments/train_walk3d.py --out logs/phase4/runs/flat --steps 2000000 --timestep 0.001 \
+                                       --base results/phase2/cpg3d_params_matsuoka.json
 
 --init starts from another run's policy (new run, new curriculum); --resume continues the run in --out.
 A run folder holds model.zip, vecnormalize.pkl, config.json, progress.csv and checkpoints/.
@@ -115,18 +120,26 @@ def main():
     ap.add_argument("--init", type=Path)
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--safe-copy", type=Path, help="also copy the newest policy to this folder")
+    ap.add_argument("--base", type=Path, help="train the hybrid: CPG parameter file (JSON) the policy starts from and adjusts")
+    ap.add_argument("--freeze", nargs="*", default=[], help="hybrid only: action groups the policy may not use (ablations)")
     a = ap.parse_args()
 
     import torch
     from stable_baselines3 import PPO
     from exogait.rl.policy import SymmetricPolicy, SymmetricVecNormalize
     from exogait.rl.vec_env import BatchedVecEnv
-    from exogait.sim.walk3d import MIRROR_ACT, MIRROR_OBS, N_ACTOR
+    if a.base:
+        from exogait.sim.hybrid3d import MIRROR_ACT, MIRROR_OBS, N_ACTOR
+    else:
+        from exogait.sim.walk3d import MIRROR_ACT, MIRROR_OBS, N_ACTOR
     torch.set_num_threads(a.workers)
 
     a.out.mkdir(parents=True, exist_ok=True)
     cfg = dict(subject=a.subject, dims=3, controller="rl_only", terrain=a.terrain, terrain_level=a.start_level,
                target_speed=a.target_speed, reward_weights=a.weights)
+    if a.base:           # the CPG's numbers go into config.json, so a trained folder is complete on its own
+        cfg.update(controller="hybrid", rhythm="human", frozen_actions=a.freeze,
+                   rhythm_kwargs={"params": json.loads(a.base.read_text())})
     if not a.resume:
         (a.out / "progress.csv").unlink(missing_ok=True)
         (a.out / "config.json").write_text(json.dumps(cfg, indent=2))

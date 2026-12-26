@@ -23,8 +23,9 @@ controller  where the joint targets come from:
               (control/cpg.py). It drives the joints with torques from its own
               joint PID at 1 kHz, so the human joint actuators switch from
               position servos to torque motors.
-    "hybrid"  rhythm generator + policy residual. With the Phase 1 placeholder
-              this behaves like "rl"; it diverges once the CPG exists.
+    "hybrid"  with rhythm="human", dims=3 (Phase 4): the CPG walks and the policy adjusts its
+              parameters (16 offsets, see sim/hybrid3d.py). With rhythm="reference_playback"
+              (Phase 1 placeholder): recorded gait + policy residual, like "rl".
 terrain     "flat"; with dims=3 also a terrain family ("slope", "side", "rough", "obstacles", "waves",
             "steps", "mixed": a random course at terrain_level every episode) or "train_mix" (the
             Phase 3 training curriculum, starting at terrain_level). reset(options={"course": make_course(...)}) walks one
@@ -36,7 +37,7 @@ exo         None, "off" (worn, unpowered) or "pid" (PID mirroring exo).
 dims        2 (default): the planar 7-link body of Phases 1-3.
             3: the same body free in space, with hip abduction, hip rotation and ankle
             inversion added per leg (12 actuators; sim/biped3d.py explains the choices).
-            Works with model="stick" and controller "cpg" or "rl_only".
+            Works with model="stick" and controller "cpg", "rl_only" or "hybrid".
 paretic_strength  scales the person's paretic-side torque limits (stroke weakness)
 rhythm_kwargs     passed to the rhythm generator, e.g. {"params": "results/phase2/cpg_params.json"}
 
@@ -55,7 +56,7 @@ Observation (25): torso height offset from standing (rootz), torso pitch, 6
 joint angles, 3 root velocities, 6 joint velocities, sin/cos of gait phase, 6
 reference joint targets.
 
-With controller="rl_only" and dims=3 the observation and the reward are in sim/walk3d.py.
+With dims=3 the observation and the reward are in sim/walk3d.py ("rl_only") and sim/hybrid3d.py ("hybrid").
 
 Reward with controller="rl_only", dims=2 (Phase 3, see _reward_walk). No reference gait: only
 what walking should achieve, plus two step terms that rule out shuffling and dragging a leg.
@@ -109,6 +110,7 @@ from .biped3d import biped3d_xml
 from .config import (CONTROLLER_MODES, DEFAULT, EXO_PEAK_TORQUE, FALL_HEIGHT_FRACTION,
                      FALL_PITCH_RAD, FALL_ROLL_RAD, TERRAINS, SimConfig)
 from .human import human_exo_xml
+from .hybrid3d import HybridTask3D
 from .reference import ReferenceGait, get_reference
 from .walk3d import CENTRE, SCALE, WalkTask3D
 
@@ -138,6 +140,7 @@ class ExoGaitEnv(gym.Env):
                  config: SimConfig = DEFAULT, target_speed: float = DEFAULT_TARGET_SPEED,
                  dims: int = 2, terrain_level: float = 0.5,
                  reward_weights: dict | None = None, training: bool = False, assist: float = 0.0,
+                 frozen_actions: tuple = (),
                  camera: str = "side", render_size: tuple[int, int] = (480, 640)):
         if controller not in CONTROLLER_MODES:
             raise ValueError(f"controller must be one of {CONTROLLER_MODES}")
@@ -150,8 +153,8 @@ class ExoGaitEnv(gym.Env):
         if dims not in (2, 3):
             raise ValueError("dims must be 2 or 3")
         if dims == 3 and (model != "stick" or not (controller == "rl_only"
-                                                   or (controller == "cpg" and rhythm == "human"))):
-            raise NotImplementedError("dims=3 needs model='stick' and controller 'rl_only', or 'cpg' with "
+                                                   or (controller in ("cpg", "hybrid") and rhythm == "human"))):
+            raise NotImplementedError("dims=3 needs model='stick' and controller 'rl_only', or 'cpg' / 'hybrid' with "
                                       "rhythm='human' (the other rhythms have no sideways control)")
         self.ref = reference or get_reference(subject, mirror=mirror)
         if self.ref.body is None:
@@ -201,8 +204,9 @@ class ExoGaitEnv(gym.Env):
         self._was_down = np.ones(2, dtype=bool)
         self._last_step = np.full(2, np.nan)   # last step length of each leg, m
         self.torque_mode = self.uses_rhythm and getattr(self.rhythm, "torque_control", False)
-        if self.torque_mode and controller == "hybrid":
-            raise NotImplementedError("hybrid control with the Matsuoka CPG arrives in Phase 4")
+        self.modulated = self.torque_mode and controller == "hybrid"     # the policy adjusts the CPG
+        if self.modulated and dims != 3:
+            raise NotImplementedError("the CPG + RL hybrid needs the 3D walker: dims=3, rhythm='human'")
         self.exo = exo
         self.exo_controller = CONTROLLERS[exo](**(exo_kwargs or {})) if exo else None
         self._exo_peak = np.array([EXO_PEAK_TORQUE[j] for j in ("hip", "knee", "ankle")])
@@ -235,8 +239,12 @@ class ExoGaitEnv(gym.Env):
         self._sites = [self.model.site(f"{s}_{p}").id for s in ("P", "N") for p in ("heel", "toe")]
         self._find_contact_geoms()
 
-        self.action_space = spaces.Box(-1.0, 1.0, (self.n_act,), np.float32)
-        self.task = WalkTask3D(self, self.target_speed, reward_weights) if self.rl_only and dims == 3 else None
+        self.task = None
+        if self.modulated:
+            self.task = HybridTask3D(self, self.target_speed, reward_weights, tuple(frozen_actions))
+        elif self.rl_only and dims == 3:
+            self.task = WalkTask3D(self, self.target_speed, reward_weights)
+        self.action_space = spaces.Box(-1.0, 1.0, (self.task.n_act if self.task else self.n_act,), np.float32)
         n_obs = self.task.n_obs if self.task else 27 if self.rl_only else 25
         self.observation_space = spaces.Box(-np.inf, np.inf, (n_obs,), np.float32)
         self._renderer = None
@@ -294,7 +302,7 @@ class ExoGaitEnv(gym.Env):
         self.rhythm.reset(self.phase0)
         self._push_steps = 0
         self.data.xfrc_applied[:] = 0.0
-        if self.task is not None:
+        if self.task is not None and not self.modulated:
             q0, dq0, v0 = self.task.initial_state(self.np_random)
             self.data.qpos[self.qj], self.data.qvel[self.qj] = q0, dq0
             self.data.qvel[self.ix["x"]] = v0
@@ -364,6 +372,8 @@ class ExoGaitEnv(gym.Env):
         if self.rl_only:
             return self._rl_centre + self._rl_scale * action
         if self.torque_mode:
+            if self.modulated:
+                self.task.apply(action)
             return self.rhythm.command(self)
         base = self.rhythm.targets(phase, self.dt)
         if self.controller_mode == "cpg":
@@ -401,6 +411,8 @@ class ExoGaitEnv(gym.Env):
         for _ in range(self.frame_skip if chunk == 1 else 0):
             if self.torque_mode:   # the CPG's joint PID runs at the physics rate
                 self.data.ctrl[:self.n_act] = np.minimum(np.maximum(self.rhythm.torques(self), self._ctrl_lo), self._ctrl_hi)
+                if self.modulated:        # landing spikes: the CPG already senses the load at this rate
+                    self.task.peak_load = np.maximum(self.task.peak_load, self.rhythm.load)
             if self._push_steps > 0:
                 self.data.xfrc_applied[self._torso_body, :3] = self._push
                 self._push_steps -= 1

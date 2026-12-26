@@ -61,6 +61,7 @@ class Course:
     seed: int = 0
     z: np.ndarray = field(default_factory=lambda: np.zeros((NY, NX)), repr=False)   # [iy, ix], m
     bars: list[Bar] = field(default_factory=list, repr=False)
+    _tops: list | None = field(default=None, init=False, repr=False, compare=False)
 
     @property
     def is_flat(self) -> bool:
@@ -82,8 +83,12 @@ class Course:
     def height(self, x, y):
         """Height of whatever a foot would land on: ground or the top of a bar (m)."""
         h = self.ground(x, y)
-        for b in self.bars:
-            h = np.where(np.abs(np.asarray(x) - b.x) <= b.length / 2, np.maximum(h, self.bar_top(b)), h)
+        if self.bars:
+            if self._tops is None:       # a course doesn't change once made, and this runs at every control step
+                self._tops = [(b.x, b.length / 2, self.bar_top(b)) for b in self.bars]
+            x = np.asarray(x)
+            for bx, half, top in self._tops:
+                h = np.where(np.abs(x - bx) <= half, np.maximum(h, top), h)
         return h
 
     def bar_top(self, b: Bar) -> float:

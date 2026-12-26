@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -106,6 +106,25 @@ class HumanCPGParams(CPGWalkParams):
                             cv=self.cv / s, cd=self.cd / r, b_lat=self.b_lat * r, min_step_width=self.min_step_width * r)
 
 
+@dataclass
+class Modulation:
+    """What a higher level may change while the CPG walks (Phase 4: the RL policy, sim/hybrid3d.py).
+
+    Offsets on the tuned parameters; all zero = the CPG alone, exactly. Per-leg entries are [P, N].
+    They stand for descending drive: the brain sets tempo, posture and the size of each movement, the
+    spinal rhythm and the reflexes still decide when each muscle group acts.
+    """
+    tempo: float = 0.0          # relative speed of the rhythm: 0.2 = 20 % faster
+    lean: float = 0.0           # trunk lean (rad, + forward)
+    thigh: list = field(default_factory=lambda: [0.0, 0.0])      # swing thigh target: step length
+    knee_swing: list = field(default_factory=lambda: [0.0, 0.0])    # early swing knee flexion: foot clearance
+    knee_stance: list = field(default_factory=lambda: [0.0, 0.0])   # knee at landing and in stance: leg length
+    ankle_swing: list = field(default_factory=lambda: [0.0, 0.0])   # swing ankle: toe clearance, landing
+    ankle_stance: list = field(default_factory=lambda: [0.0, 0.0])  # stance ankle: leaning the body over the foot
+    push: list = field(default_factory=lambda: [0.0, 0.0])       # push-off strength (rad of plantarflexion)
+    width: list = field(default_factory=lambda: [0.0, 0.0])      # foot placement outside the XcoM (m)
+
+
 class HumanCPGWalker:
     """Rhythm generator for ExoGaitEnv(controller="cpg", dims=3). Interface as cpg.CPGWalker:
     command(env) at 50 Hz, torques(env) at 1 kHz."""
@@ -123,6 +142,7 @@ class HumanCPGWalker:
         self.commissural = self.p.coupling == "commissural"
         self.per_leg = self.p.reset_mode == "leg" or self.commissural
         self.rules = DEFAULT_RULES
+        self.mod = Modulation()
         self.reset()
 
     # --- start of an episode ---------------------------------------------------------
@@ -146,6 +166,7 @@ class HumanCPGWalker:
         self.waited = 0.0
         self._kick = None
         self._ready = False
+        self.mod = Modulation()
 
     def initial_pose(self) -> tuple[np.ndarray, float]:
         """Paretic leg at toe-off behind, other leg in early stance in front."""
@@ -196,7 +217,7 @@ class HumanCPGWalker:
         if not self._ready:
             self._setup(env)
             self.load = [env.foot_load("P"), env.foot_load("N")]
-        p, net, d = self.p, self.net, env.data
+        p, net, d, mod = self.p, self.net, env.data, self.mod
         contact = [env._foot_contact("P"), env._foot_contact("N")]
         pitch = float(d.qpos[self.ix["pitch"]])
         if self.commissural:
@@ -216,7 +237,7 @@ class HumanCPGWalker:
             noise = 0.0
             if p.drive_noise > 0:
                 noise = np.repeat(env.np_random.normal(0.0, p.drive_noise, 2)[:, None], 2, axis=1)
-            net.step(env.dt, noise)
+            net.step(env.dt * (1.0 + mod.tempo), noise)
             if not hold:
                 self.waited = 0.0
         if self.per_leg:
@@ -260,20 +281,22 @@ class HumanCPGWalker:
             if self.swing[i]:
                 u = self.swing_progress(i)
                 w = self.w[i] = smoothstep((u - p.switch + p.blend) / (2 * p.blend))
-                t[0] = (1 - w) * p.hip_early + w * p.hip_late
-                t[1] = (1 - w) * p.knee_early + w * p.knee_late
-                t[2] = (1 - w) * p.ank_early + w * p.ank_late
+                t[0] = (1 - w) * p.hip_early + w * p.hip_late + mod.thigh[i]
+                t[1] = max(0.0, (1 - w) * (p.knee_early + mod.knee_swing[i]) + w * (p.knee_late + mod.knee_stance[i]))
+                t[2] = (1 - w) * p.ank_early + w * p.ank_late + mod.ankle_swing[i]
             else:
                 self.w[i] = 0.0
                 t[0] = math.nan
+                knee_st, ank_st = max(0.0, p.knee_st + mod.knee_stance[i]), p.ank_st + mod.ankle_stance[i]
+                ank_push = max(0.0, p.ank_push + mod.push[i])
                 if self.preswing_on[i]:
                     s = smoothstep(self.burst_progress(i) / max(0.05, p.preswing))
-                    t[1] = (1 - s) * p.knee_st + s * p.knee_pre
-                    t[2] = p.ank_st - (1 - s) * p.ank_push - s * self._push_target(env)
+                    t[1] = (1 - s) * knee_st + s * p.knee_pre
+                    t[2] = ank_st - (1 - s) * ank_push - s * self._push_target(env, i)
                 else:
                     push = smoothstep((self.stance_progress(i) - p.push_start) / max(1e-6, 1 - p.push_start))
-                    t[1] = p.knee_st
-                    t[2] = p.ank_st - p.ank_push * push
+                    t[1] = knee_st
+                    t[2] = ank_st - ank_push * push
 
         out = np.zeros(env.n_act)                 # joint-space targets, for the log
         for i in (0, 1):
@@ -294,11 +317,11 @@ class HumanCPGWalker:
         com_ahead = float(d.subtree_com[0][0] - d.xpos[self.foot_ids[1 - i]][0])
         return (1 - w) * self.p.cv * float(d.qvel[0]) + w * self.p.cd * com_ahead
 
-    def _push_target(self, env) -> float:
+    def _push_target(self, env, i: int) -> float:
         """Push-off strength in pre-swing. Push-off is what adds forward energy in people, and they
         scale it with speed; without this feedback a strong push-off makes the walker run away."""
         p = self.p
-        return max(0.0, min(0.8, p.ank_pre + p.k_push * (p.v_ref - float(env.data.qvel[0]))))
+        return max(0.0, min(0.8, p.ank_pre + p.k_push * (p.v_ref - float(env.data.qvel[0])) + self.mod.push[i]))
 
     def xcom_y(self, env) -> float:
         """Sideways extrapolated centre of mass (Hof): y + k_lat * vy / omega0."""
@@ -311,7 +334,7 @@ class HumanCPGWalker:
         p, d = self.p, env.data
         s = 1.0 if i == 0 else -1.0
         roll, yaw = float(d.qpos[self.ix["roll"]]), float(d.qpos[self.ix["yaw"]])
-        y_foot = self.xcom_y(env) + s * p.b_lat
+        y_foot = self.xcom_y(env) + s * (p.b_lat + self.mod.width[i])
         y_other = float(d.xpos[self.foot_ids[1 - i]][1])
         if s * (y_foot - y_other) < p.min_step_width:              # never step across the other leg
             y_foot = y_other + s * p.min_step_width
@@ -354,7 +377,7 @@ class HumanCPGWalker:
         # The standing hips share, by load, the torque that keeps the trunk upright.
         share = self._stance_share()
         if share is not None:
-            on_torso = -k * (p.k_torso * (pitch - p.lean) + p.d_torso * dpitch) - tau[0] - tau[3]
+            on_torso = -k * (p.k_torso * (pitch - p.lean - self.mod.lean) + p.d_torso * dpitch) - tau[0] - tau[3]
             for i in (0, 1):
                 tau[3 * i] += share[i] * on_torso
         if self.dims == 3:
