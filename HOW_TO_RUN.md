@@ -39,7 +39,20 @@ PASS or FAIL for each step. Raw logs go to `logs\phase1\`, the table and plots t
 Open **`scripts\run_phase2.py`** and press Run. It runs the tests, shows the Matsuoka oscillator and the
 left/right coupling, walks the robot for 5 x 20 s, does a push test and a speed/energy sweep, prints a
 results table, then says PASS or FAIL for each step. Raw logs go to `logs\phase2\`, the table and plots to
-`results\phase2\`. Takes about 3-5 minutes. To watch it walk, open **`scripts\tools\run_walk_cpg.py`**.
+`results\phase2\`. Takes about 5-10 minutes. To watch it walk, open **`scripts\tools\run_walk_cpg.py`**.
+
+Since 26 December it runs the **human-like walker on the 3D body** (`WALKER = "3d"` at the top): it can
+move and fall sideways, and it was tuned to healthy human gait. Set `WALKER = "2d"` for the original
+Phase 2 walker on the 2D body. To see the sideways sway, set `CAMERA = "front3q"` in `run_walk_cpg.py`.
+
+### How human is it?
+
+Open **`scripts\tools\run_human_gait_check.py`** and press Run (about 5-10 minutes). It measures the 3D walker
+and the original 2D walker against 118 healthy adults (29 measures), tests both with neural noise,
+rhythm kicks and pushes, and switches each part of the controller off in turn to show what it is for.
+Tables and figures go to `results\phase2\human\`. The methods and the reasons for them are in
+`docs\phase2\METHODOLOGY_3D.md`. To tune it again (another patient, another idea), use
+**`scripts\tools\run_tune_cpg3d.py`** (1-2 hours).
 
 ### Phase 2 extension: left/right coupling
 
@@ -78,11 +91,13 @@ walk with **`scripts\tools\run_walk_rl.py`**.
 
 | Script | What it does |
 |---|---|
-| `run_walk_cpg.py` | Watch the CPG walk in the MuJoCo viewer, or save a video. |
+| `run_walk_cpg.py` | Watch the CPG walk in the MuJoCo viewer (3D walker by default), or save a video. |
 | `run_cpg_coupling.py` | Left/right coupling study: baseline vs tuned w_lr vs commissural CPG (5-10 min). |
 | `run_biomech_analysis.py` | Scores the CPG walker against human gait biomechanics and tests the biomechanics rules (4 min). |
 | `run_walk_rl.py` | Watch the Phase 3 RL-only policy walk in the MuJoCo viewer, or save a video. |
-| `run_tune_cpg.py` | Re-tunes the CPG parameters (20-40 min). A tuned set is already in `results\phase2\`. |
+| `run_human_gait_check.py` | Measures the 3D walker against healthy gait, noise, pushes, and with parts switched off (5-10 min). |
+| `run_tune_cpg3d.py` | Tunes the 3D walker towards healthy gait (1-2 hours). A tuned set is already included. |
+| `run_tune_cpg.py` | Re-tunes the original 2D walker (20-40 min). A tuned set is already in `results\phase2\`. |
 | `run_check_setup.py` | Checks Python, the packages and the project files. |
 | `run_tests.py` | Runs all tests (same as `pytest`). |
 | `run_view_reference.py` | Plays a patient's recorded gait on the model (no physics). |
