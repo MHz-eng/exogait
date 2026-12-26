@@ -12,7 +12,7 @@ What it does, in order:
   5. Walk: EPISODES episodes of 20 s on flat ground from random starts, logged and plotted.
   6. Stability: survival, torso sway, stride variability, and a push test.
   7. Speed and energy: the stride period is varied; speed and cost of transport are measured.
-  8. Human-gait check (3D walker): 29 measures against 118 healthy adults.
+  8. Human-gait check (3D walker): 31 measures against 118 healthy adults.
   9. Results table, then PASS or FAIL for each step.
 
 WALKER = "3d" is the human-like walker on the 3D body (the default since the re-tune towards human

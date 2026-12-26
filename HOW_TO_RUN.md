@@ -48,7 +48,7 @@ Phase 2 walker on the 2D body. To see the sideways sway, set `CAMERA = "front3q"
 ### How human is it?
 
 Open **`scripts\tools\run_human_gait_check.py`** and press Run (about 5-10 minutes). It measures the 3D walker
-and the original 2D walker against 118 healthy adults (29 measures), tests both with neural noise,
+and the original 2D walker against 118 healthy adults (31 measures), tests both with neural noise,
 rhythm kicks and pushes, and switches each part of the controller off in turn to show what it is for.
 Tables and figures go to `results\phase2\human\`. The methods and the reasons for them are in
 `docs\phase2\METHODOLOGY_3D.md`. To tune it again (another patient, another idea), use

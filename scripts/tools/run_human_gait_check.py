@@ -3,7 +3,7 @@
 Press Run (VS Code: the ▶ button top-right, IDLE: F5) or double-click this file.
 Same as: python experiments/cpg_human_eval.py ...
 
-1. Bands: 10 walks of each walker, 29 measures (landing, push-off, loads, step width, sway ...)
+1. Bands: 10 walks of each walker, 31 measures (landing, push-off, loads, step width, sway ...)
    against the human range -> table.md, curves.png, footprints.png
 2. Robustness: plain walks, neural noise, and a kick to the rhythm
 3. Pushes: the largest push it survives forwards, backwards and to each side
