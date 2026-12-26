@@ -3,9 +3,9 @@
     python experiments/walk3d_eval.py --controllers "RL terrain=results/phase3/policy3d" --only gait terrain
 
 Every controller gets the same body, the same starting states and the same courses (exogait/terrain/suite.py),
-always at the 1 ms physics step. A controller is given as  label=folder  (a trained run folder).
-Other controllers (CPG, hybrid) join by passing an object with act(obs) and make_env(seconds, terrain) to the
-functions below.
+always at the 1 ms physics step. A controller is given as  label=folder  (a trained run folder) or
+label=module:function  (a function that returns an object with act(obs) and make_env(seconds, terrain); the
+3D CPG walker is  cpg3d_policy:cpg3d).
 
 Parts
   gait     level ground, --seeds episodes, sampled at 1 kHz and scored against the human bands
@@ -19,8 +19,10 @@ stuck at an obstacle is not a success). Intervals are 95 % Wilson score interval
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
+import re
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -65,12 +67,19 @@ class Policy3D:
 
 
 _cache: dict = {}
+_FUNCTION = re.compile(r"[A-Za-z_]\w+:[A-Za-z_]\w*")      # module:function, never a Windows path
 
 
 def _controller(spec):
-    """Controllers are loaded once per worker process. spec: run folder, or a function that builds one."""
+    """Controllers are loaded once per worker process. spec: run folder, "module:function", or a function."""
     if spec not in _cache:
-        _cache[spec] = spec() if callable(spec) else Policy3D(spec)
+        if callable(spec):
+            _cache[spec] = spec()
+        elif _FUNCTION.fullmatch(str(spec)):
+            module, name = spec.split(":")
+            _cache[spec] = getattr(importlib.import_module(module), name)()
+        else:
+            _cache[spec] = Policy3D(spec)
     return _cache[spec]
 
 
@@ -148,6 +157,7 @@ def gait_metrics(spec, seed) -> dict:
     m.update(fell=fell, seed=seed, speed_mps=float(tr["x"][-1] / tr["t"][-1]),
              step_width_cm=float(np.median(width[both]) * 100) if both.any() else np.nan,
              sway_cm=float(np.ptp(tr["y"][late] - _smooth(tr["y"][late], 1200)) * 100) if late.sum() > 2400 else np.nan,
+             trunk_lean_deg=float(np.degrees(tr["pitch"][late].mean())) if late.any() else np.nan,
              roll_range_deg=float(np.degrees(np.ptp(tr["roll"][late]))) if late.any() else np.nan)
     return m
 
@@ -219,7 +229,8 @@ def gait_table(df: pd.DataFrame) -> str:
     names = list(dict.fromkeys(df.controller))
     mean = {c: df[df.controller == c].mean(numeric_only=True).to_dict() for c in names}
     lines = [band_table(mean, [k for k in HUMAN_WALKING if k in df])]
-    for key, unit, human in (("step_width_cm", "cm", "5 to 13"), ("sway_cm", "cm", "3 to 6"),
+    for key, unit, human in (("trunk_lean_deg", "deg", "-4.3 to 6.9"),
+                             ("step_width_cm", "cm", "11 to 23"), ("sway_cm", "cm", "-"),
                              ("roll_range_deg", "deg", "0 to 10"), ("speed_mps", "m/s", "1 to 1.4")):
         lines.append(f"| {key} ({unit}) | {human} | " + " | ".join(f"{mean[c][key]:.2f}" for c in names) + " |")
     falls = [f"{int(df[df.controller == c].fell.sum())}/{int((df.controller == c).sum())}" for c in names]
@@ -277,7 +288,7 @@ def plot_sweep(df: pd.DataFrame, out: Path) -> None:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--controllers", nargs="+", required=True, metavar="LABEL=FOLDER")
+    ap.add_argument("--controllers", nargs="+", required=True, metavar="LABEL=FOLDER_OR_FUNCTION")
     ap.add_argument("--only", nargs="*", choices=["gait", "terrain", "sweep", "push"])
     ap.add_argument("--seeds", type=int, default=10)
     ap.add_argument("--courses", type=int, default=20)

@@ -33,12 +33,45 @@ requirement, the choice, the reason, and what was tried instead.
 | Helping hand that fades (`Assist`) | After Yu et al. 2018. Without it training stalled at falls after 1.2 s (see below). |
 | 2 ms physics step in training, 1 ms in every test | Twice as fast. All reported numbers use the project's 1 ms step. |
 
-## What went wrong on the way (3D, level ground)
+## Reward: what each part is for
+Weights are in `WEIGHTS` (`src/exogait/sim/walk3d.py`), limits come from `src/exogait/biomech/norms.py` where it has them.
+
+| Group | Terms | Why |
+|---|---|---|
+| Task | speed, heading, upright, survival, effort, torque, smoothness | What a walker is for. Posture and survival pay in full only at walking speed. |
+| Walking | no flight, no foot down for over 1 s, no step behind the other foot | Defines alternating steps without a clock. |
+| Human gait | swing time, double support, knee at landing, knee yield, swing knee, step width, landing speed, peak load, push-off, toe lift, thigh behind the body | Each one is a human range, never a recorded curve. Inside the range there is no reward or cost, so the policy chooses its own gait there. |
+
+## What went wrong on the way
 | Trial | Result | Change |
 |---|---|---|
 | Few learning passes per batch | after 1.2 M steps still falling after 1.0 s | batches of 1024 instead of 4096, 6 passes instead of 5, less initial noise |
 | No assist | stuck at falls after 1.2 s for 1.7 M steps while the exploration noise collapsed | assist, and a floor on the noise |
-| Assist, posture rewarded always | learned to stand still for 20 s | posture and survival only pay in full at walking speed; falling behind ends the episode; the assist also pulls forward |
+| Assist, posture always rewarded | learned to stand still for 20 s | posture only pays while moving; falling behind ends the episode; the assist also pulls forward |
+| First unaided walk | 166 steps/min, 43 % double support, 32 deg swing knee | swing time scored linearly (the first version was flat far from the target), double support over 0.15 s penalised |
+| Cadence fixed | landing force 2.3 body weights | load sampled every 4 ms in training: the spike lasts a few ms and a 50 Hz reward never saw it |
+| First terrain policy | feet 3 cm apart sideways, like a tightrope | step width scored against 17 +- 6 cm |
+| Terrain policy at full difficulty | toes lifted to 29 deg in swing, push-off 10 deg | toe lift, push-off and thigh terms |
+
+The shipped policies went through these stages, so their reward changed on the way. The last stage used the
+final weights. `TRAIN = True` in `run_phase3.py` uses the final weights from the start; that shorter recipe has
+not been run end to end yet.
+
+## How it is tested
+- Success = no fall in 20 s and at least half the asked distance. A walker stuck against an obstacle fails.
+- 20 courses per family and difficulty, the same courses and starting states for every controller, 95 % Wilson intervals.
+- **Flat-only twin.** To know what terrain training adds, a second policy got the same number of steps from the
+  same starting policy, on level ground. Comparing with the policy from before terrain training would mix up
+  "more training" and "terrain training".
+- Difficulty goes on to 1.5 to find where the walker breaks.
+
+## Limits of these results
+- One training seed per policy. The intervals cover courses and starts, not the luck of training. Phase 6 needs several seeds.
+- The 20 starting states are reused for every family, so families are not independent samples.
+- Obstacles span the whole path and are level across it. There is nothing to walk around.
+- One body size (subject 2), with equal strength on both sides. The symmetric network is only right while the
+  body is symmetric; a weak paretic leg will need it switched off.
+- Torso and pelvis are one rigid body and the feet have no toe joint, which limits how human push-off can be.
 
 ## Sources
 - Rudin et al. 2021, *Learning to Walk in Minutes Using Massively Parallel Deep RL*, https://arxiv.org/abs/2109.11978

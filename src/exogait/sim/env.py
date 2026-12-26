@@ -27,7 +27,7 @@ controller  where the joint targets come from:
               this behaves like "rl"; it diverges once the CPG exists.
 terrain     "flat"; with dims=3 also a terrain family ("slope", "side", "rough", "obstacles", "waves",
             "steps", "mixed": a random course at terrain_level every episode) or "train_mix" (the
-            Phase 3 training curriculum). reset(options={"course": make_course(...)}) walks one
+            Phase 3 training curriculum, starting at terrain_level). reset(options={"course": make_course(...)}) walks one
             particular course. See exogait/terrain/.
 model       "stick" (7-link biped) or "human" (same skeleton, human-shaped,
             can wear the exoskeleton)
@@ -172,7 +172,7 @@ class ExoGaitEnv(gym.Env):
         self.data = mujoco.MjData(self.model)
         self.ground = FlatGround(self.model) if terrain == "flat" else Ground(self.model)
         self.terrain_level = terrain_level
-        self.curriculum = Curriculum() if terrain == "train_mix" else None
+        self.curriculum = Curriculum(start_level=terrain_level) if terrain == "train_mix" else None
         self.assist = Assist(assist if training and dims == 3 else 0.0, target_speed)   # helping hand early in training
         self.training = training              # True: leave the measurements out of info (faster)
         adr = lambda j: int(self.model.joint(j).qposadr[0])   # every joint has 1 DOF: same index in qvel

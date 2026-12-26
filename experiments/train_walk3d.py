@@ -95,6 +95,7 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--subject", type=int, default=2)
     ap.add_argument("--terrain", default="flat", help="flat, train_mix, or one terrain family")
+    ap.add_argument("--start-level", type=float, default=0.1, help="difficulty the curriculum starts from")
     ap.add_argument("--target-speed", type=float, default=1.0)
     ap.add_argument("--weights", type=json.loads, default={}, help="reward weights to change, as JSON")
     ap.add_argument("--steps", type=int, default=15_000_000)
@@ -124,7 +125,7 @@ def main():
     torch.set_num_threads(a.workers)
 
     a.out.mkdir(parents=True, exist_ok=True)
-    cfg = dict(subject=a.subject, dims=3, controller="rl_only", terrain=a.terrain,
+    cfg = dict(subject=a.subject, dims=3, controller="rl_only", terrain=a.terrain, terrain_level=a.start_level,
                target_speed=a.target_speed, reward_weights=a.weights)
     if not a.resume:
         (a.out / "progress.csv").unlink(missing_ok=True)

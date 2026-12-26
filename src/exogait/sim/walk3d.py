@@ -74,10 +74,13 @@ WEIGHTS = {
     "swing_time": 6.0,   # at touchdown: 1 inside the human swing time, falling by 1 for every 0.15 s outside
     "long_double": -1.0, # both feet down for longer than 0.15 s at a time
     "asym": -4.0,        # |this step length - the last one of the other leg| (m)
-    "knee_land": -4.0,   # at touchdown: knee flexion beyond the human band (rad)
+    "knee_land": -8.0,   # at touchdown: knee flexion beyond the human band (rad)
     "knee_swing": -8.0,  # at touchdown: peak swing knee flexion outside the human band (rad)
     "knee_yield": -12.0,  # 0.2 s after touchdown: knee yield under load outside 8-18 deg (rad)
-    "width": -8.0,       # at touchdown: step width outside 0.06-0.20 m (m)
+    "push_off": -10.0,   # as a foot leaves the ground: ankle outside 12-25 deg of plantarflexion (rad)
+    "toes_up": -3.0,     # ankle of a foot in the air pulled up beyond 9 deg (rad)
+    "hip_back": -3.0,    # thigh further back than 25 deg (rad)
+    "width": -30.0,      # at touchdown: step width outside 0.11-0.23 m (m)
     "land_speed": -4.0,  # at touchdown: foot coming down faster than 0.5 m/s (m/s)
     "impact": -2.0,      # foot load above the human peak (body weights), highest value in the control step
     "crouch": -1.0,      # stance knee flexed beyond the loading-response band (rad)
@@ -96,7 +99,10 @@ SWING_TIME = (0.38, 0.48)
 DOUBLE_SUPPORT_MAX = 0.15        # s; about 12 % of a stride at each step
 KNEE_YIELD = (8 * _RAD, 18 * _RAD)   # loading response: ~5 deg at contact to 15-20 deg
 YIELD_WINDOW = 0.2               # s after touchdown
-STEP_WIDTH = (0.06, 0.20)       # 17 +- 3 cm in healthy adults (Herssens et al. 2020), narrower also allowed
+PUSH_OFF = (-25 * _RAD, -12 * _RAD)
+TOES_UP_MAX = 9.0 * _RAD         # 95th percentile of healthy adults in swing (project's able-bodied dataset)
+THIGH_BACK_MAX = -HUMAN_WALKING["thigh_ext_peak_deg"].lo * _RAD
+STEP_WIDTH = (0.11, 0.23)       # 17 +- 3 cm in healthy adults (Herssens et al. 2020), +-2 SD
 
 
 def outside(v: float, lo: float, hi: float) -> float:
@@ -212,6 +218,11 @@ class WalkTask3D:
                                  * np.minimum(self.load, 1.0)))
         t["off_plane"] = float(np.mean(q[6:] ** 2))
 
+        ankle, thigh = q[[2, 5]], q[[0, 3]] - pitch
+        t["toes_up"] = float(np.sum(np.where(down, 0.0, np.maximum(ankle - TOES_UP_MAX, 0.0))))
+        t["hip_back"] = float(np.sum(np.maximum(-thigh - THIGH_BACK_MAX, 0.0)))
+        for i in np.flatnonzero(~down & self.down):          # lift-offs
+            t["push_off"] += outside(ankle[i], *PUSH_OFF)
         self.peak_knee = np.where(down, self.peak_knee, np.maximum(self.peak_knee, knee))
         for i in np.flatnonzero(down & ~self.down):          # touchdowns
             heel_x = d.site_xpos[self._heel[i]][0], d.site_xpos[self._heel[1 - i]][0]
