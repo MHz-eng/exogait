@@ -18,6 +18,5 @@
   "log_std": "-1.2",
   "seed": "0",
   "init": "results/phase3/policy3d_flat",
-  "resume": "False",
-  "safe_copy": "/mnt/project-files/phase3_checkpoints/twin_final"
+  "resume": "False"
 }
