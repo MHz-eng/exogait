@@ -27,6 +27,7 @@ Control: Integrating Central Pattern Generators and Zero Moment Point Stability 
 | 5. Advanced terrain | Stepping stones, changing friction, moving platforms, disturbances | Planned |
 | 6. Comparative evaluation | Fixed CPG, RL-only and hybrid, with several seeds and statistics | Planned |
 | 7. Further research | Terrain perception, foot placement, transfer to an exoskeleton | Planned |
+| Later | Move the project to ROS 2 | Planned |
 
 The step-by-step list is in [ROADMAP.md](ROADMAP.md).
 

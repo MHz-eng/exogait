@@ -58,6 +58,9 @@ Still open: steps are too narrow, and sideways pushes are the weak spot.
 - [ ] Transfer to a lower-limb exoskeleton
 - [ ] Human-in-the-loop assistance
 
+## Later: ROS 2
+- [ ] Move the project to ROS 2 (scope and timing not set yet)
+
 ## Parts of the dissertation still to port
 - [x] Data loading, body scaling and baseline step asymmetry (matches the dissertation for the four subjects checked)
 - [x] PID mirroring controller for the exoskeleton leg (2D model)
