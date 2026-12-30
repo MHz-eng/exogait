@@ -83,30 +83,35 @@ def main():
     if RUN_TESTS:
         step("2. Tests", tests)
 
-    def train_one(run, dest, **settings):
+    replaced = set()                  # policies already backed up in this run
+
+    def train_one(run, dest, **settings):   # paths relative to the project folder: training.json records them
         try:
-            run_experiment("train_walk3d", to_args(out=str(run), base=str(ROOT / BASE), freeze=FREEZE or None,
+            run_experiment("train_walk3d", to_args(out=run, base=BASE, freeze=FREEZE or None,
                                                    seed=SEED, **settings))
         finally:                      # stopped early: keep what was learned so far
-            if (run / "model.zip").exists():
+            if (ROOT / run / "model.zip").exists():
                 dest = ROOT / dest
-                if dest.exists():
+                if dest.exists() and dest in replaced:
+                    shutil.rmtree(dest)      # this run's own earlier stage
+                elif dest.exists():
                     backup = dest.with_name(dest.name + "_previous")
                     if backup.exists():
                         shutil.rmtree(backup)
                     dest.rename(backup)
+                replaced.add(dest)
                 dest.mkdir(parents=True)
                 for name in ("model.zip", "vecnormalize.pkl", "config.json", "training.json", "progress.csv"):
-                    shutil.copy2(run / name, dest / name)
+                    shutil.copy2(ROOT / run / name, dest / name)
 
     if TRAIN:
-        runs = ROOT / "logs" / "phase4" / "runs"
-        step("3a. Train on level ground", lambda: train_one(runs / "flat", FLAT, steps=FLAT_STEPS))
+        runs = "logs/phase4/runs"
+        step("3a. Train on level ground", lambda: train_one(f"{runs}/flat", FLAT, steps=FLAT_STEPS))
         horizon = dict(terrain="train_mix", gamma=0.995, gae_lambda=0.98)
         step("3b. Train on terrain", lambda: train_one(
-            runs / "terrain", HYBRID, steps=TERRAIN_STEPS, **horizon))
+            f"{runs}/terrain", HYBRID, steps=TERRAIN_STEPS, **horizon))
         step("3c. Refine", lambda: train_one(
-            runs / "refined", HYBRID, steps=REFINE_STEPS, init=str(runs / "terrain"), start_level=1.0,
+            f"{runs}/refined", HYBRID, steps=REFINE_STEPS, init=f"{runs}/terrain", start_level=1.0,
             lr=1e-4, rollout=512, batch=4096, ent_coef=0, min_std=0.1, **horizon))
 
     def evaluate(part, **extra):
