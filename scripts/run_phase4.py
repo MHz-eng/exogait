@@ -9,7 +9,7 @@ docs\\phase4\\METHODS.md.
 
 Trained policies are included, so by default nothing is trained:
   results\\phase4\\policy_flat     learned on level ground only
-  results\\phase4\\policy_hybrid   then trained on slopes, side slopes, uneven ground and obstacles
+  results\\phase4\\policy_hybrid   learned on slopes, side slopes, uneven ground and obstacles (one course in five is level)
 
 What it does, in order (all of it compares the two CPG walkers, the RL-only walker and the hybrid):
   1. Checks the setup.
@@ -32,7 +32,7 @@ RUN_TESTS = True
 TRAIN = False                # True = train the hybrid again (several hours on a laptop)
 BASE = "results/phase2/cpg3d_params_matsuoka.json"   # the CPG it starts from (used when TRAIN = True)
 FLAT_STEPS = 3_000_000       # training steps on level ground when TRAIN = True
-TERRAIN_STEPS = 15_000_000   # training steps on terrain when TRAIN = True
+TERRAIN_STEPS = 18_000_000   # training steps on terrain, from almost level to hard, when TRAIN = True
 FREEZE = []                  # settings the policy may NOT use: rhythm, posture, swing, stance, push, width
 SEED = 0
 EPISODES = 10                # level walks per controller
@@ -102,7 +102,7 @@ def main():
         runs = ROOT / "logs" / "phase4" / "runs"
         step("3a. Train on level ground", lambda: train_one(runs / "flat", FLAT, steps=FLAT_STEPS))
         step("3b. Train on terrain", lambda: train_one(
-            runs / "terrain", HYBRID, steps=TERRAIN_STEPS, terrain="train_mix", init=str(runs / "flat")))
+            runs / "terrain", HYBRID, steps=TERRAIN_STEPS, terrain="train_mix", gamma=0.995, gae_lambda=0.98))
 
     def evaluate(part, **extra):
         run_experiment("hybrid_eval", ["--only", part, *to_args(out=str(out), **extra)])

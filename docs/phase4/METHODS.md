@@ -75,8 +75,10 @@ correct; the default one spends its first training learning not to fall. This is
 
 | Choice | Why |
 |---|---|
-| Same PPO settings and code as RL-only, minus the assist | like for like |
-| 3 million steps on level ground, then the terrain curriculum | the project plan's order. Level ground first settles the human-gait terms; each terrain family then gets harder only as this walker succeeds on it |
+| Same PPO code, network and batch settings as RL-only, minus the assist | like for like; the CPG already keeps it up |
+| Discount 0.995 and credit horizon (GAE lambda) 0.98, against 0.99 and 0.95 for RL-only | the hybrid's settings act over whole strides, a joint target within a fraction of one (section 7) |
+| Terrain curriculum from the start (one course in five is level); each kind of ground gets harder only as this walker succeeds on it | training on level ground first made climbing harder to learn (section 7) |
+| A separate policy trained on level ground only (3 million steps) | shows what RL adds on the ground the CPG was tuned for, and what terrain training adds |
 | 2 ms physics step in training, 1 ms in every test | as in Phase 3 |
 
 ## 7. What went wrong on the way
@@ -104,3 +106,31 @@ and fell on every steeper climb. The steps taken:
 In people, load on the foot ends the swing and starts the stance reflexes whenever it comes; `landing` lets
 the policy decide how readily that happens. More exploration noise (0.5 instead of 0.3) was tried at the
 same time and learned more slowly, so it was not kept.
+
+**It still climbed badly, because it never found out that leaning forward pays.** With the 17th setting, a run of
+3 million steps on level ground and 6 million on terrain again fell on every 5 deg climb. Leaning is the
+human answer, and the policy leaned slightly *back*. The test was to add a constant bias to one setting of an
+already trained policy:
+
+| Bias on lean (share of its range), 5 deg climb | -0.2 | 0 | +0.2 | +0.4 | +0.7 |
+|---|---|---|---|---|---|
+| distance in 20 s, 2.5 M step policy (m) | 6.0 | 10.5 | 16.0 | 17.0 | 18.1 |
+
+With +0.7 the same policy also climbed 7.5 deg (1 fall in 4 walks instead of 4). So the setting works, the way there is
+uphill all along, and training should have found it. What was missing was foresight: leaning forward costs speed
+in the first moment and pays back over the next strides, while PPO's usual settings give credit over about
+0.3 s and value about 2 s. Two remedies were compared, each for 2.5 million steps from the beginning:
+
+| Courses completed of 10 | slope 0.5 | slope 0.75 | slope 1.0 | obstacles 1.0 | waves 1.0 | mixed 1.0 |
+|---|---|---|---|---|---|---|
+| before | 10 | 4 | 0 | 4 | 0 | 1 |
+| **longer horizon** (0.995 / 0.98) | 10 | 9 | 3 | 8 | 3 | 7 |
+| longer horizon + tempo, landing and lean smoothed over 0.4 s, with more noise | 10 | 4 | 1 | 4 | 3 | 1 |
+
+The longer horizon alone was kept. That policy leans forward uphill without being told to. These are single runs,
+on courses that are not in the final test.
+
+**Level ground first was worse.** 2.5 million steps on the terrain curriculum from the beginning climbed better
+(10.5 m on the 5 deg climb) than 3 million on level ground followed by 6 million on terrain (8.7 m). The level-ground
+policy had learned habits that hurt uphill, such as asking for later landings. The plan's order (level ground,
+then harder ground) is therefore kept inside the curriculum, which starts almost level.
