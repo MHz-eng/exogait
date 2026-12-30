@@ -18,7 +18,7 @@ sees, sets and is rewarded for), `Modulation` in `src/exogait/control/cpg3d.py` 
 
 ## 2. Architecture
 
-    body sensors + CPG phase -> policy, 50 Hz -> 16 parameter offsets -> CPG walker -> joint PD, 1 kHz -> 12 torques
+    body sensors + CPG phase -> policy, 50 Hz -> 17 parameter offsets -> CPG walker -> joint PD, 1 kHz -> 12 torques
 
 | Choice | Why | Alternative not taken |
 |---|---|---|
@@ -34,6 +34,7 @@ sees, sets and is rewarded for), `Modulation` in `src/exogait/control/cpg3d.py` 
 | Setting | Range | Per leg | Human counterpart |
 |---|---|---|---|
 | tempo | +-35 % | no | cadence |
+| landing: how far through the swing a touchdown must come to end it | +-60 % of the swing | no | foot-load reflex that ends the swing |
 | trunk lean | +-14 deg | no | leaning into a slope |
 | swing thigh target | +-20 deg | yes | step length |
 | knee in early swing | +-29 deg | yes | foot clearance |
@@ -77,3 +78,29 @@ correct; the default one spends its first training learning not to fall. This is
 | Same PPO settings and code as RL-only, minus the assist | like for like |
 | 3 million steps on level ground, then the terrain curriculum | the project plan's order. Level ground first settles the human-gait terms; each terrain family then gets harder only as this walker succeeds on it |
 | 2 ms physics step in training, 1 ms in every test | as in Phase 3 |
+
+## 7. What went wrong on the way
+
+**It could not climb.** The first version (16 settings) trained for 6 million steps on terrain. It handled side
+slopes, uneven ground and even kerb steps it had never met, but stopped improving on slopes at about 5 deg,
+and fell on every steeper climb. The steps taken:
+
+1. *Look at a fall.* On a 5 deg climb the walker lost speed over several strides. In the last strides a foot
+   met the rising ground after only half of its swing. The CPG accepts a touchdown only after 75 % of the
+   swing (that rule ignores toe scuffs on level ground), so the leg went on "swinging" with the body's whole
+   weight on it: hip and knee did not support, and the walker was pushed back.
+2. *Is the setting really missing, or did training miss it?* A direct search for constant offsets on a 10 deg
+   climb (12 s, score = metres + seconds, 24 at best) reached 14.0 with the 16 settings. When 12 more CPG
+   parameters were opened as well it reached 20.2. Putting them back one at a time showed that the touchdown
+   threshold mattered most; the others that mattered can be imitated by settings the policy already had.
+3. *Add it.* The threshold became the 17th setting, `landing`. The same search then reached 20.4 with the
+   17 settings alone.
+
+| | 16 settings, 5.0 M steps | 17 settings, 2.5 M steps |
+|---|---|---|
+| Medium slope courses completed | 5 of 10 | 10 of 10 |
+| Three-quarter difficulty | 0 of 10 | 4 of 10 |
+
+In people, load on the foot ends the swing and starts the stance reflexes whenever it comes; `landing` lets
+the policy decide how readily that happens. More exploration noise (0.5 instead of 0.3) was tried at the
+same time and learned more slowly, so it was not kept.

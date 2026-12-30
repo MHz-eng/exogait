@@ -3,7 +3,7 @@
 Open this file and press Run (VS Code: the ▶ button top-right, IDLE: F5), or double-click it.
 
 The CPG walker of Phase 2 does the walking. A small neural network watches the body and, 50 times a second,
-adjusts 16 of the CPG's settings: tempo, trunk lean, step length, foot clearance, knee, ankle, push-off and
+adjusts 17 of the CPG's settings: tempo, when a landing counts, trunk lean, step length, foot clearance, knee, ankle, push-off and
 sideways foot placement. It never moves a joint itself, and it walks blind. Methods and reasons:
 docs\\phase4\\METHODS.md.
 
@@ -32,7 +32,7 @@ RUN_TESTS = True
 TRAIN = False                # True = train the hybrid again (several hours on a laptop)
 BASE = "results/phase2/cpg3d_params_matsuoka.json"   # the CPG it starts from (used when TRAIN = True)
 FLAT_STEPS = 3_000_000       # training steps on level ground when TRAIN = True
-TERRAIN_STEPS = 12_000_000   # training steps on terrain when TRAIN = True
+TERRAIN_STEPS = 15_000_000   # training steps on terrain when TRAIN = True
 FREEZE = []                  # settings the policy may NOT use: rhythm, posture, swing, stance, push, width
 SEED = 0
 EPISODES = 10                # level walks per controller
