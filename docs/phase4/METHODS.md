@@ -79,6 +79,7 @@ correct; the default one spends its first training learning not to fall. This is
 | Discount 0.995 and credit horizon (GAE lambda) 0.98, against 0.99 and 0.95 for RL-only | the hybrid's settings act over whole strides, a joint target within a fraction of one (section 7) |
 | Terrain curriculum from the start (one course in five is level); each kind of ground gets harder only as this walker succeeds on it | training on level ground first made climbing harder to learn (section 7) |
 | A separate policy trained on level ground only (3 million steps) | shows what RL adds on the ground the CPG was tuned for, and what terrain training adds |
+| Two stages: 5.5 million steps with Phase 3's learning settings, then 5.5 million with smaller, steadier ones (learning rate 1e-4 instead of 3e-4, twice the walking per update, four times the batch, no bonus for exploring) | with the first settings alone the walker learned to climb and then forgot it again (section 7) |
 | 2 ms physics step in training, 1 ms in every test | as in Phase 3 |
 
 ## 7. What went wrong on the way
@@ -134,3 +135,92 @@ on courses that are not in the final test.
 (10.5 m on the 5 deg climb) than 3 million on level ground followed by 6 million on terrain (8.7 m). The level-ground
 policy had learned habits that hurt uphill, such as asking for later landings. The plan's order (level ground,
 then harder ground) is therefore kept inside the curriculum, which starts almost level.
+
+**Then it forgot what it had learned.** The longer horizon makes each learning step noisier. Continuing with the
+same settings, courses completed swung from one saved version to the next: of 10 hardest slopes, 10 after 5.5
+million steps in total, 3 after 11.5, 9 after 12.5, 1 after 13.5. The exploration noise grew as well. Training was stopped, and
+the two best versions (5.5 and 12.5 million) were refined with smaller steps for 2.5 million each:
+
+| Courses completed of 20 | slope 0.5 | slope 0.75 | slope 1.0 | obstacles 1.0 | waves 1.0 | mixed 1.0 | all |
+|---|---|---|---|---|---|---|---|
+| 5.5 M version | 20 | 20 | 20 | 8 | 11 | 16 | 95 |
+| **refined** | 20 | 20 | 19 | 16 | 11 | 19 | **105** |
+| 12.5 M version | 18 | 17 | 16 | 18 | 9 | 14 | 92 |
+| refined | 20 | 20 | 18 | 15 | 11 | 20 | 104 |
+
+The first was continued, because it had used less training. Picking versions this way uses courses with their
+own seeds, never the final test's courses. But waves and mixed ground are among them, so the choice of version
+has seen those two kinds, even though the training never did. Kerb steps stayed out of both.
+
+After another 2, 3, 4 and 5 million steps the refined version completed 104, 106, 102 and 93 of the same 120
+courses. More training was making it worse again, so the version after 3 million was taken: 11.1 million steps
+in total. The included policy was trained in those pieces (they are listed in its `training.json`).
+`TRAIN = True` in `scripts/run_phase4.py` repeats the recipe in one go, without picking the best version; that
+full recipe has not been run from start to finish.
+
+## 8. Results
+
+All four walkers have the same body, starting states, courses and pushes. The RL-only walker had twice the training
+(22.1 against 11.1 million steps). Tables and raw data: `results/phase4/eval/`.
+
+| | CPG, human-like | CPG, sturdy (the base) | RL only | **CPG + RL** |
+|---|---|---|---|---|
+| Terrain courses completed (of 280) | 66 | 162 | **276** | 264 |
+| of which kinds never trained on (of 120) | 13 | 65 | **117** | 108 |
+| Hard slopes, up to 10 deg (of 20) | 0 | 0 | 20 | 20 |
+| Falls after random pushes, level ground (of 120) | 55 | 38 | 31 | **21** |
+| Falls after 150 N on medium mixed ground (of 48) | 46 | 20 | **4** | 5 |
+| Falls after the rhythm is thrown off by a quarter cycle (of 48) | 28 | 18 | has no rhythm | 20 |
+| Gait measures inside the human range (of 31) | 25 | 22 | **28** | 25 |
+| Cost of transport (human 0.2 to 0.3) | 0.33 | 0.32 | 0.39 | **0.29** |
+| Speed on level ground (m/s) | 1.00 | 0.96 | 1.05 | 1.03 |
+| Falls in 10 level walks | 0 | 0 | 0 | 0 |
+
+**What the RL layer adds to the CPG.** It completes 102 courses its base does not, and there is no course the other way
+round. Slopes are the clearest case: the base completes 2 of 40 slope courses, the hybrid all 40. After pushes it
+falls less than its base (21 against 38; paired sign test p = 0.008).
+
+**Against RL only, it depends on the test.** RL only completes more terrain (14 courses only it completes, 2 only the
+hybrid; p = 0.004). The difference is all at full difficulty: waves (12 against 19 of 20), obstacles (16 against
+19) and mixed ground (16 against 18). The hybrid uses about a quarter less energy per metre. It fell less after pushes on
+level ground (21 against 31), but that could still be chance (p = 0.08), and on uneven ground there is no difference.
+These tests compare two trained policies, not two methods: with one training run each they cannot say how much is
+luck, and the amounts of training differ.
+
+![Falls after random pushes](../../results/phase4/eval/push.png)
+
+**What terrain training adds.** The same hybrid trained on level ground only (3 million steps) completes 108 of 280
+courses. That is fewer than its own base without any learning (162): tuning the CPG to level ground cost it
+robustness. Its gait is no closer to human either (25 of 31, as after terrain training).
+
+**How it adapts.** On constant grades the policy sets the CPG differently for each grade, although it is never told the grade.
+Uphill it slows the rhythm (by 32 % at 10 deg), swings the thighs further, bends the knee more in swing, pushes
+off harder, leans forward and accepts a landing earlier in the swing. Downhill it does the opposite.
+
+![Adaptation to constant grades](../../results/phase4/eval/adaptation.png)
+
+**Beyond the training range.** At 1.25 times the hardest training ground it completes 42 of 70 courses (RL only 55,
+base 19), at 1.5 times 20 of 70 (30, 13). Obstacles are the limit: none of 10 at 1.25 times (7.5 cm).
+
+![Success against difficulty](../../results/phase4/eval/sweep.png)
+
+## 9. What it does not do well
+
+- **No ankle push-off.** The ankle never points downward (+4 deg, human -10 to -25). The base has the same fault, and
+  a push-off adjustment of up to 23 deg did not repair it. The ankle also bends 2 deg too far in stance.
+- **Little weight acceptance.** The knee yields 11 deg after landing (human 12 to 25), just too early. The body moves
+  0.65 cm sideways (human 1.3 to 3.7) and the trunk hardly rolls: a stiff gait seen from the front.
+- **A rhythm kick is not handled better than by the CPG alone** (20 against 18 falls of 48). It was never trained on
+  that, or on pushes; the push result came without any.
+- **Steep constant grades.** It fell in 1 of 4 walks at 10 deg up and 1 of 4 at 10 deg down; RL only in none. It climbs 10 deg
+  slowly (12.7 m in 20 s against 17.8 m) with the trunk leaning 20 deg forward, and speeds up to about 1.45 m/s downhill.
+- **Blind.** It cannot see a kerb coming, so large obstacles are answered only after the trip.
+- **One training run**, and a gait score that shares about a dozen ranges with the reward, so that score is
+  not independent evidence. Several seeds, equal training and the ablations (`--freeze`) belong to Phase 6.
+
+## 10. What Phase 5 can build on
+
+Nothing in the controller knows what ground it is on, so new ground (stepping stones, changing friction, moving
+platforms) needs only new courses. From the results above, the most useful additions to training are pushes and
+rhythm kicks. If friction or moving ground cannot be handled with the 17 settings, the method of section 7 (search for
+constant offsets first, then decide whether a setting is missing) tells a missing setting from missing training.

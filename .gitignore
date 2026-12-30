@@ -38,3 +38,5 @@ MUJOCO_LOG.TXT
 !results/phase4/policy_hybrid/*
 !results/phase4/eval/
 !results/phase4/eval/*
+!results/phase4/eval_level_only/
+!results/phase4/eval_level_only/*

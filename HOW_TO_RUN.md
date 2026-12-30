@@ -9,9 +9,10 @@ exogait\                      <- open THIS folder in VS Code
     run_phase1.py             Phase 1: simulation foundation, all in one go
     run_phase2.py             Phase 2: CPG walking controller, all in one go
     run_phase3.py             Phase 3: RL-only walking controller (PPO), all in one go
+    run_phase4.py             Phase 4: CPG + RL hybrid, compared with the other walkers
     tools\                    extra scripts (viewer, tuning, tests, training ...)
-  logs\phase1\ ... logs\phase3\        raw output of every run (rewritten each time)
-  results\phase1\ ... results\phase3\  results tables, plots, tuned CPG parameters, trained policy
+  logs\phase1\ ... logs\phase4\        raw output of every run (rewritten each time)
+  results\phase1\ ... results\phase4\  results tables, plots, tuned CPG parameters, trained policies
   src\exogait\                the code (simulation, controllers)
   experiments\                the experiment programs the scripts call
   tests\                      automatic tests
@@ -20,7 +21,7 @@ exogait\                      <- open THIS folder in VS Code
   .venv\                      the project's Python (made by setup_environment.py)
 ```
 
-Later phases are added to this same folder as `scripts\run_phase4.py`, `logs\phase4\`, `results\phase4\` and so on.
+Later phases are added to this same folder as `scripts\run_phase5.py`, `logs\phase5\`, `results\phase5\` and so on.
 
 ## First time only: make the environment
 
@@ -90,6 +91,19 @@ learned so far is saved. Methods and reasons: `docs\phase3\METHODS.md`.
 
 The earlier 2D walker (16 December, level ground only) is in `scripts\tools\run_phase3_2d.py`, its policy in
 `results\phase3\policy\`; watch it with `scripts\tools\run_walk_rl.py`.
+
+## Phase 4: the CPG + RL hybrid
+
+Open **`scripts\run_phase4.py`** and press Run. The trained policies are included, so by default it does not
+train: `results\phase4\policy_hybrid\` learned on terrain, `results\phase4\policy_flat\` on level ground only.
+It runs the tests, then compares the hybrid with the two CPG walkers and the RL-only walker: gait against healthy adults,
+terrain, random pushes, a disturbed rhythm, constant grades, and rising difficulty. The comparison took about 15 minutes on
+a 4-core computer; for a quick look set `SWEEP = False` and `COURSES = 5`. Tables and plots go to `results\phase4\eval\`.
+
+**Watch it walk:** open `scripts\tools\run_walk_3d.py`, set `CONTROLLER = "results/phase4/policy_hybrid"`, press Run.
+
+**Train your own:** set `TRAIN = True` (several hours). `FREEZE = ["posture"]` trains one that may not change that
+group of settings. Methods, reasons and results: `docs\phase4\METHODS.md`.
 
 ## The extra scripts in `scripts\tools\`
 

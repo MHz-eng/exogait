@@ -122,6 +122,7 @@ def main():
     ap.add_argument("--base", type=Path, help="train the hybrid: CPG parameter file (JSON) the policy starts from and adjusts")
     ap.add_argument("--gamma", type=float, default=0.99, help="discount; the hybrid needs 0.995 (docs/phase4/METHODS.md)")
     ap.add_argument("--gae-lambda", type=float, default=0.95, help="credit horizon; the hybrid needs 0.98")
+    ap.add_argument("--ent-coef", type=float, default=0.002, help="reward for exploring; 0 when refining a trained policy")
     ap.add_argument("--freeze", nargs="*", default=[], help="hybrid only: action groups the policy may not use (ablations)")
     a = ap.parse_args()
 
@@ -152,12 +153,13 @@ def main():
         venv = SymmetricVecNormalize.load(str(source / "vecnormalize.pkl"), venv)
         venv.training = True
         model = PPO.load(source / "model.zip", env=venv, device="cpu",
-                         custom_objects={"learning_rate": a.lr, "n_steps": a.rollout, "gamma": a.gamma, "gae_lambda": a.gae_lambda})
+                         custom_objects={"learning_rate": a.lr, "n_steps": a.rollout, "gamma": a.gamma, "gae_lambda": a.gae_lambda,
+                                         "batch_size": a.batch, "n_epochs": a.epochs, "ent_coef": a.ent_coef})
     else:
         venv = SymmetricVecNormalize(venv, mirror_obs=MIRROR_OBS, clip_obs=10.0, gamma=a.gamma)
         model = PPO(SymmetricPolicy, venv, seed=a.seed, device="cpu", n_steps=a.rollout, batch_size=a.batch,
                     n_epochs=a.epochs, gamma=a.gamma, gae_lambda=a.gae_lambda, learning_rate=a.lr, clip_range=0.2,
-                    ent_coef=0.002, target_kl=0.03, max_grad_norm=1.0,
+                    ent_coef=a.ent_coef, target_kl=0.03, max_grad_norm=1.0,
                     policy_kwargs=dict(mirror_obs=MIRROR_OBS, mirror_act=MIRROR_ACT, n_actor=N_ACTOR,
                                        hidden=(256, 256), log_std_init=a.log_std))
     try:

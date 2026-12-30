@@ -28,14 +28,15 @@ Still open: the ankle push-off is weaker than in healthy gait, and the CPG alone
 
 Still open: steps are too narrow, and sideways pushes are the weak spot.
 
-## 🔄 Phase 4: CPG + RL hybrid (in progress)
+## ✅ Phase 4: CPG + RL hybrid
 - [x] Architecture: the policy changes CPG parameters and does not drive the joints directly
-- [x] Choice of parameters it may change: tempo, trunk lean, and thigh, knee, ankle, push-off and step-width settings per leg
+- [x] Choice of parameters it may change: tempo, landing threshold, trunk lean, and thigh, knee, ankle, push-off and step-width settings per leg
 - [x] Hybrid reward: the RL-only reward plus a small cost for changing the CPG
 - [x] Pilot runs to choose the starting CPG (the sturdy version)
-- [ ] Finish training on progressively harder terrain
-- [ ] Test adaptation and recovery against the other controllers
-- [ ] Add the code, the trained policy and the results to this repository
+- [x] Training on level ground, then on progressively harder terrain
+- [x] Adaptation (grades) and recovery (pushes, disturbed rhythm) tested against the other controllers
+
+Still open: no ankle push-off, a disturbed rhythm is handled no better than by the CPG alone, and RL only is better on the hardest waves and obstacles.
 
 ## Phase 5: advanced terrain training
 - [ ] Larger height changes, slopes and inclines

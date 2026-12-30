@@ -150,6 +150,32 @@ the same amount of training (22.1 M steps); only the ground differed. The CPG wa
 
 Full tables: `results/phase3/eval3d/`.
 
+## Phase 4: CPG + RL hybrid
+
+**Run it:** open `scripts\run_phase4.py` and press Run. Watch it: `scripts\tools\run_walk_3d.py` with
+`CONTROLLER = "results/phase4/policy_hybrid"`. Methods, reasons and all results: [docs/phase4/METHODS.md](phase4/METHODS.md).
+
+The CPG does the walking. Fifty times a second a policy adjusts 17 of its settings (tempo, when a landing counts, trunk lean,
+and per leg the thigh, knee, ankle, push-off and foot placement). It never moves a joint itself, and with no adjustment the walker is
+exactly the CPG of Phase 2. It walks blind, and its reward is the RL-only walker's plus a small cost for adjusting.
+
+| | CPG human-like | CPG sturdy (the base) | RL only | CPG + RL |
+|---|---|---|---|---|
+| Terrain courses completed (of 280) | 66 (24 %) | 162 (58 %) | **276 (99 %)** | 264 (94 %) |
+| of which kinds never trained on (of 120) | 13 (11 %) | 65 (54 %) | **117 (98 %)** | 108 (90 %) |
+| Falls after random pushes on level ground (of 120) | 55 | 38 | 31 | **21** |
+| Gait measures inside the human range (of 31) | 25 | 22 | **28** | 25 |
+| Cost of transport (human 0.2 to 0.3) | 0.33 | 0.32 | 0.39 | **0.29** |
+| Training steps | - | - | 22.1 M | 11.1 M |
+
+![Success against difficulty](../results/phase4/eval/sweep.png)
+
+- **It closes the CPG's gap on slopes:** 40 of 40 slope courses, against 2 of 40 for the CPG it is built on.
+- **It uses the least energy** of the four, and falls least after pushes on level ground (against RL only that could still be chance).
+- **RL only is still better on the hardest waves, obstacles and mixed ground.**
+- **Not solved:** no ankle push-off, no better than the CPG alone when the rhythm is thrown off, slow on 10 deg climbs.
+- **Limit:** one training run, with half the training of RL only.
+
 ## Phase 3, first part: the 2D walker on level ground (16 December, earlier baseline)
 
 **Run it:** open `scripts\tools\run_phase3_2d.py` and press Run. Outputs go to `logs\phase3\` and `results\phase3\`.

@@ -32,7 +32,8 @@ RUN_TESTS = True
 TRAIN = False                # True = train the hybrid again (several hours on a laptop)
 BASE = "results/phase2/cpg3d_params_matsuoka.json"   # the CPG it starts from (used when TRAIN = True)
 FLAT_STEPS = 3_000_000       # training steps on level ground when TRAIN = True
-TERRAIN_STEPS = 18_000_000   # training steps on terrain, from almost level to hard, when TRAIN = True
+TERRAIN_STEPS = 5_500_000    # training steps on terrain, from almost level to hard, when TRAIN = True
+REFINE_STEPS = 5_500_000     # then with smaller, steadier learning steps (longer without this made it worse)
 FREEZE = []                  # settings the policy may NOT use: rhythm, posture, swing, stance, push, width
 SEED = 0
 EPISODES = 10                # level walks per controller
@@ -101,8 +102,12 @@ def main():
     if TRAIN:
         runs = ROOT / "logs" / "phase4" / "runs"
         step("3a. Train on level ground", lambda: train_one(runs / "flat", FLAT, steps=FLAT_STEPS))
+        horizon = dict(terrain="train_mix", gamma=0.995, gae_lambda=0.98)
         step("3b. Train on terrain", lambda: train_one(
-            runs / "terrain", HYBRID, steps=TERRAIN_STEPS, terrain="train_mix", gamma=0.995, gae_lambda=0.98))
+            runs / "terrain", HYBRID, steps=TERRAIN_STEPS, **horizon))
+        step("3c. Refine", lambda: train_one(
+            runs / "refined", HYBRID, steps=REFINE_STEPS, init=str(runs / "terrain"), start_level=1.0,
+            lr=1e-4, rollout=512, batch=4096, ent_coef=0, min_std=0.1, **horizon))
 
     def evaluate(part, **extra):
         run_experiment("hybrid_eval", ["--only", part, *to_args(out=str(out), **extra)])
